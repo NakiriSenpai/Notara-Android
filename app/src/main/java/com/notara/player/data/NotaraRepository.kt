@@ -165,15 +165,18 @@ class NotaraRepository(
         return true
     }
 
-    // --- Waveforms ---
+    // --- Waveforms (versi v2: otomatis menyegarkan cache waveform lama yang kurang akurat) ---
     suspend fun getCachedWaveform(trackHash: String): List<Float>? {
         val entity = dao.getWaveform(trackHash) ?: return null
-        return entity.amplitudesCsv.split(",").mapNotNull { it.toFloatOrNull() }.takeIf { it.size >= 32 }
+        if (!entity.amplitudesCsv.startsWith("v2:")) return null
+        val payload = entity.amplitudesCsv.removePrefix("v2:")
+        return payload.split(",").mapNotNull { it.toFloatOrNull() }.takeIf { it.size >= 32 }
     }
 
     suspend fun saveCachedWaveform(trackHash: String, amplitudes: List<Float>) {
         if (amplitudes.isEmpty()) return
-        dao.saveWaveform(TrackWaveformEntity(trackHash, amplitudes.joinToString(",") { "%.3f".format(it) }))
+        val csv = "v2:" + amplitudes.joinToString(",") { "%.3f".format(it) }
+        dao.saveWaveform(TrackWaveformEntity(trackHash, csv))
     }
 
     // --- Playlists ---

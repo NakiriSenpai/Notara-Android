@@ -13,8 +13,8 @@ android {
         applicationId = "com.notara.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 7
-        versionName = "5.2.0"
+        versionCode = 8
+        versionName = "5.3.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -50,6 +50,9 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/CONTRIBUTORS.md"
+            excludes += "/META-INF/LICENSE.md"
+            excludes += "/META-INF/NOTICE.md"
         }
     }
 }
@@ -82,4 +85,5 @@ dependencies {
     implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.coil.compose)
     implementation(libs.gson)
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
 }

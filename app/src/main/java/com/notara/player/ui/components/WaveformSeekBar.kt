@@ -1,5 +1,11 @@
 package com.notara.player.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -7,15 +13,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.notara.player.data.db.TrackMarkerEntity
 import com.notara.player.ui.AbLoopState
+import com.notara.player.ui.theme.LocalNotaraColors
 import kotlin.math.abs
 
 @Composable
@@ -25,17 +35,34 @@ fun WaveformSeekBar(
     durationMs: Long,
     markers: List<TrackMarkerEntity>,
     selectedMarkerId: Long?,
+    isPlaying: Boolean = false,
     abLoop: AbLoopState = AbLoopState(),
     onSeek: (Long) -> Unit,
     onMarkerTap: (TrackMarkerEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val playedColor = MaterialTheme.colorScheme.primary
-    val unplayedColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.34f)
-    val playheadColor = MaterialTheme.colorScheme.onBackground
+    val ext = LocalNotaraColors.current
+    val playedPrimary = MaterialTheme.colorScheme.primary
+    val playedBright = ext.accentBright
+    val unplayedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (ext.isDark) 0.26f else 0.30f)
+    val playheadColor = if (ext.isDark) Color(0xFFFFF6E8) else MaterialTheme.colorScheme.onBackground
     val safeDuration = durationMs.coerceAtLeast(1L)
     val progress = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    val bars = if (amplitudes.isNotEmpty()) amplitudes else List(64) { 0.35f }
+    val bars = if (amplitudes.isNotEmpty()) amplitudes else List(72) { 0.18f }
+
+    val activePulse = if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "wf_head_pulse")
+        val p by transition.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(380, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "p"
+        )
+        p
+    } else 1f
 
     Canvas(
         modifier = modifier
@@ -80,14 +107,14 @@ fun WaveformSeekBar(
             if (abLoop.endMs != null && abLoop.endMs > abLoop.startMs) {
                 val ex = ((abLoop.endMs.toFloat() / safeDuration).coerceIn(0f, 1f)) * w
                 drawRoundRect(
-                    color = playedColor.copy(alpha = 0.16f),
+                    color = playedPrimary.copy(alpha = 0.16f),
                     topLeft = Offset(sx, topPadding - 4f),
                     size = Size((ex - sx).coerceAtLeast(4f), waveHeight + 6f),
                     cornerRadius = CornerRadius(8f, 8f)
                 )
             } else {
                 drawLine(
-                    color = playedColor,
+                    color = playedPrimary,
                     start = Offset(sx, topPadding - 6f),
                     end = Offset(sx, h - 2f),
                     strokeWidth = 3f
@@ -96,26 +123,67 @@ fun WaveformSeekBar(
         }
 
         val slotWidth = w / bars.size
-        val barWidth = (slotWidth * 0.58f).coerceAtLeast(2f)
+        val barWidth = (slotWidth * 0.56f).coerceAtLeast(2.2f)
+        val exactProgressIdx = progress * bars.size
+        val activeBarIndex = exactProgressIdx.toInt().coerceIn(0, bars.lastIndex)
+
+        val playedBrush = Brush.verticalGradient(
+            colors = listOf(playedBright, playedPrimary, playedPrimary.copy(alpha = 0.82f)),
+            startY = topPadding,
+            endY = topPadding + waveHeight
+        )
 
         bars.forEachIndexed { index, amp ->
             val x = index * slotWidth + (slotWidth - barWidth) / 2f
-            val barH = (amp * waveHeight).coerceAtLeast(5f)
-            val isPlayed = (index.toFloat() / bars.size) <= progress
-            drawRoundRect(
-                color = if (isPlayed) playedColor else unplayedColor,
-                topLeft = Offset(x, centerY - barH / 2f),
-                size = Size(barWidth, barH),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-            )
+            val isHead = index == activeBarIndex
+            val pulseScale = if (isHead && isPlaying) activePulse else 1f
+            val barH = (amp * waveHeight * pulseScale).coerceIn(4.5f, waveHeight)
+            val topY = centerY - barH / 2f
+            val barRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+
+            when {
+                index < activeBarIndex -> {
+                    drawRoundRect(
+                        brush = playedBrush,
+                        topLeft = Offset(x, topY),
+                        size = Size(barWidth, barH),
+                        cornerRadius = barRadius
+                    )
+                }
+                index == activeBarIndex -> {
+                    val frac = (exactProgressIdx - index).coerceIn(0f, 1f)
+                    val blended = lerp(unplayedColor, playedBright, 0.35f + frac * 0.65f)
+                    drawRoundRect(
+                        color = blended,
+                        topLeft = Offset(x, topY),
+                        size = Size(barWidth, barH),
+                        cornerRadius = barRadius
+                    )
+                }
+                else -> {
+                    drawRoundRect(
+                        color = unplayedColor,
+                        topLeft = Offset(x, topY),
+                        size = Size(barWidth, barH),
+                        cornerRadius = barRadius
+                    )
+                }
+            }
         }
 
-        val playheadX = progress * w
+        // Playhead halus dengan pendar tipis
+        val playheadX = (progress * w).coerceIn(1.5f, w - 1.5f)
         drawLine(
-            color = playheadColor.copy(alpha = 0.85f),
+            color = playedPrimary.copy(alpha = 0.35f),
             start = Offset(playheadX, topPadding - 2f),
             end = Offset(playheadX, h - 4f),
-            strokeWidth = 2.5f
+            strokeWidth = 6f
+        )
+        drawLine(
+            color = playheadColor.copy(alpha = 0.92f),
+            start = Offset(playheadX, topPadding - 2f),
+            end = Offset(playheadX, h - 4f),
+            strokeWidth = 2.2f
         )
 
         markers.forEach { marker ->
@@ -144,5 +212,5 @@ fun WaveformSeekBar(
 fun parseHexColor(hex: String): Color {
     return runCatching {
         Color(android.graphics.Color.parseColor(hex))
-    }.getOrDefault(Color(0xFFE8A864))
+    }.getOrDefault(Color(0xFFF5A64B))
 }

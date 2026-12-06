@@ -66,7 +66,9 @@ fun SettingsSheet(
     sleepTimerRemainingMs: Long?,
     isBackgroundSyncing: Boolean,
     autoFetchLyrics: Boolean,
+    romanizeLyrics: Boolean,
     onToggleAutoFetchLyrics: (Boolean) -> Unit,
+    onToggleRomanizeLyrics: (Boolean) -> Unit,
     onSetSleepTimerMinutes: (Int) -> Unit,
     onOpenThemePicker: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
@@ -100,7 +102,7 @@ fun SettingsSheet(
             ) {
                 Column {
                     Text(
-                        text = "NOTARA · v5.2.0",
+                        text = "NOTARA · v5.3.0",
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -180,7 +182,7 @@ fun SettingsSheet(
                 }
             }
 
-            // Auto-Lirik Sinkron (LRCLIB) Toggle Card
+            // Auto-Lirik Sinkron (LRCLIB) & Konversi Romaji/Alfabet Card
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = ext.glassSurface,
@@ -188,34 +190,53 @@ fun SettingsSheet(
                     .fillMaxWidth()
                     .border(
                         1.dp,
-                        if (autoFetchLyrics) ext.accentBorder else ext.hairlineBorder,
+                        if (autoFetchLyrics || romanizeLyrics) ext.accentBorder else ext.hairlineBorder,
                         RoundedCornerShape(20.dp)
                     )
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onToggleAutoFetchLyrics(!autoFetchLyrics) }
-                        .padding(15.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        modifier = Modifier.weight(1f).padding(end = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleAutoFetchLyrics(!autoFetchLyrics) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Column {
-                            Text("Auto-Lirik Sinkron (LRCLIB)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text("Auto-Lirik Sinkron (LRCLIB)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Otomatis ambil lirik berjalan (.lrc) dengan prioritas Romaji lalu simpan offline.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(checked = autoFetchLyrics, onCheckedChange = onToggleAutoFetchLyrics)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleRomanizeLyrics(!romanizeLyrics) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text("Konversi Lirik ke Alfabet (Romaji)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = "Otomatis ambil lirik berjalan (.lrc) untuk lagu lokal lalu simpan offline permanen.",
+                                text = "Otomatis ubah lirik Jepang (Kanji/Kana → Romaji), Korea, & Mandarin ke alfabet.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Switch(checked = romanizeLyrics, onCheckedChange = onToggleRomanizeLyrics)
                     }
-                    Switch(checked = autoFetchLyrics, onCheckedChange = onToggleAutoFetchLyrics)
                 }
             }
 

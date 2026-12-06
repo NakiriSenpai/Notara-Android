@@ -23,6 +23,7 @@ import com.notara.player.data.LibraryFilterPreferences
 import com.notara.player.data.LibrarySyncResult
 import com.notara.player.data.LrcLibCandidate
 import com.notara.player.data.LrcLibClient
+import com.notara.player.data.LyricsRomanizer
 import com.notara.player.data.PlaybackPreferences
 import com.notara.player.data.TagWriteResult
 import com.notara.player.data.TrackSortMode
@@ -230,6 +231,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _autoFetchLyrics = MutableStateFlow(PlaybackPreferences.loadAutoFetchLyrics(application))
     val autoFetchLyrics: StateFlow<Boolean> = _autoFetchLyrics.asStateFlow()
 
+    private val _romanizeLyrics = MutableStateFlow(PlaybackPreferences.loadRomanizeLyrics(application))
+    val romanizeLyrics: StateFlow<Boolean> = _romanizeLyrics.asStateFlow()
+
     private val _isFetchingLyrics = MutableStateFlow(false)
     val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
 
@@ -274,6 +278,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (track == null) flowOf(emptyList()) else repository.observeTranscript(track.trackHash)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Konversi lirik Jepang (Kanji/Kana) -> Romaji, Korea -> Latin, Mandarin -> Pinyin di background (0 lag!)
+    val romanizedLyricsMap: StateFlow<Map<Long, String>> = combine(transcriptLines, _romanizeLyrics) { lines, enabled ->
+        if (!enabled || lines.isEmpty()) return@combine emptyMap()
+        val combinedSample = lines.joinToString("\n") { it.text }
+        if (!LyricsRomanizer.containsNonLatinScript(combinedSample)) return@combine emptyMap()
+        val songScript = LyricsRomanizer.detectScript(combinedSample)
+        buildMap(lines.size) {
+            for (line in lines) {
+                if (LyricsRomanizer.containsNonLatinScript(line.text)) {
+                    put(line.id, LyricsRomanizer.romanizeLine(line.text, songScript))
+                }
+            }
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     init {
         connectMediaController()
@@ -699,7 +720,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (cached != null) {
                 _waveformBars.value = cached
             } else {
-                _waveformBars.value = List(68) { 0.18f }
+                _waveformBars.value = List(72) { 0.16f }
                 val extracted = waveformExtractor.extractBars(track.contentUri, track.trackHash)
                 if (_currentTrack.value?.trackHash == track.trackHash) {
                     _waveformBars.value = extracted
@@ -854,6 +875,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setRomanizeLyrics(enabled: Boolean) {
+        _romanizeLyrics.value = enabled
+        PlaybackPreferences.saveRomanizeLyrics(app, enabled)
+    }
+
+    fun toggleRomanizeLyrics() {
+        val next = !_romanizeLyrics.value
+        setRomanizeLyrics(next)
+        _statusMessage.value = if (next) "Lirik Romaji / Alfabet aktif" else "Menampilkan aksara asli"
+    }
+
     private fun maybeAutoFetchLyrics(track: LocalTrack, force: Boolean) {
         if (!force && !_autoFetchLyrics.value) return
         if (!force && track.trackHash in attemptedAutoLyricsHashes) return
@@ -864,15 +896,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             attemptedAutoLyricsHashes.add(track.trackHash)
             _isFetchingLyrics.value = true
             try {
-                val candidate = LrcLibClient.fetchBestLyricsForTrack(track)
+                val candidate = LrcLibClient.fetchBestLyricsForTrack(track, preferRomaji = _romanizeLyrics.value)
                 val lyricsText = candidate?.bestLyricsText
                 if (lyricsText != null) {
                     repository.saveTranscriptFromRaw(track.trackHash, lyricsText)
                     if (_currentTrack.value?.trackHash == track.trackHash) {
-                        _statusMessage.value = if (candidate.hasSyncedLyrics) {
-                            "Lirik sinkron ditemukan (LRCLIB)"
-                        } else {
-                            "Lirik teks ditemukan (LRCLIB)"
+                        _statusMessage.value = when {
+                            candidate.hasSyncedLyrics && candidate.isRomajiOrLatin -> "Lirik Romaji sinkron ditemukan"
+                            candidate.hasSyncedLyrics -> "Lirik sinkron ditemukan (auto-Romaji)"
+                            else -> "Lirik teks ditemukan (LRCLIB)"
                         }
                     }
                 } else if (force) {
@@ -897,10 +929,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isSearchingLyrics.value = true
             _lyricsSearchError.value = null
             try {
-                val results = LrcLibClient.searchLyrics(clean)
+                val results = LrcLibClient.searchLyrics(clean, preferRomaji = _romanizeLyrics.value)
                 _lyricsSearchResults.value = results
                 if (results.isEmpty()) {
-                    _lyricsSearchError.value = "Lirik tidak ditemukan untuk \"$clean\". Coba judul/artis lain."
+                    _lyricsSearchError.value = "Lirik tidak ditemukan untuk \"$clean\". Coba ketik judul saja atau versi Romaji/Inggris."
                 }
             } catch (_: Exception) {
                 _lyricsSearchError.value = "Gagal terhubung ke LRCLIB. Periksa koneksi internet."

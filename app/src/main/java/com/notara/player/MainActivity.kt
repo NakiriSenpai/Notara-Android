@@ -199,6 +199,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     val isBackgroundSyncing by viewModel.isBackgroundSyncing.collectAsStateWithLifecycle()
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
     val autoFetchLyrics by viewModel.autoFetchLyrics.collectAsStateWithLifecycle()
+    val romanizeLyrics by viewModel.romanizeLyrics.collectAsStateWithLifecycle()
+    val romanizedLyricsMap by viewModel.romanizedLyricsMap.collectAsStateWithLifecycle()
     val isFetchingLyrics by viewModel.isFetchingLyrics.collectAsStateWithLifecycle()
     val lyricsSearchResults by viewModel.lyricsSearchResults.collectAsStateWithLifecycle()
     val isSearchingLyrics by viewModel.isSearchingLyrics.collectAsStateWithLifecycle()
@@ -613,6 +615,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                     markers = markers,
                                     selectedMarker = selectedMarker,
                                     transcriptLines = transcriptLines,
+                                    romanizeLyrics = romanizeLyrics,
+                                    romanizedLyricsMap = romanizedLyricsMap,
                                     isFetchingLyrics = isFetchingLyrics,
                                     lyricsSearchResults = lyricsSearchResults,
                                     isSearchingLyrics = isSearchingLyrics,
@@ -643,6 +647,7 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                     onAddTrackToPlaylist = { pl -> viewModel.addTrackToPlaylist(pl, activeTrack) },
                                     onSaveTranscriptRaw = viewModel::saveTranscriptText,
                                     onSyncTranscriptLine = viewModel::syncTranscriptLineToCurrentTime,
+                                    onToggleRomanizeLyrics = viewModel::toggleRomanizeLyrics,
                                     onFetchOnlineLyrics = viewModel::fetchOnlineLyricsNow,
                                     onSearchOnlineLyrics = viewModel::searchOnlineLyrics,
                                     onApplyOnlineLyrics = viewModel::applyOnlineLyricsCandidate,
@@ -674,7 +679,9 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                         sleepTimerRemainingMs = sleepTimerRemainingMs,
                         isBackgroundSyncing = isBackgroundSyncing,
                         autoFetchLyrics = autoFetchLyrics,
+                        romanizeLyrics = romanizeLyrics,
                         onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
+                        onToggleRomanizeLyrics = viewModel::setRomanizeLyrics,
                         onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                         onOpenThemePicker = { showThemePicker = true },
                         onOpenLanguagePicker = { showLanguagePicker = true },

@@ -218,7 +218,7 @@ fun MiniWaveformProgressBar(
     val progress = (displayPos.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
     val playedColor = MaterialTheme.colorScheme.primary
-    val unplayedColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.36f)
+    val unplayedColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
 
     val bars = remember(amplitudes, isActiveTrack) {
         val targetCount = 36

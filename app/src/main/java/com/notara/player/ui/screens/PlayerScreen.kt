@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -139,6 +140,8 @@ fun PlayerScreen(
     markers: List<TrackMarkerEntity>,
     selectedMarker: TrackMarkerEntity?,
     transcriptLines: List<TrackTranscriptEntity>,
+    romanizeLyrics: Boolean,
+    romanizedLyricsMap: Map<Long, String>,
     isFetchingLyrics: Boolean,
     lyricsSearchResults: List<LrcLibCandidate>,
     isSearchingLyrics: Boolean,
@@ -166,6 +169,7 @@ fun PlayerScreen(
     onAddTrackToPlaylist: (PlaylistEntity) -> Unit,
     onSaveTranscriptRaw: (String) -> Unit,
     onSyncTranscriptLine: (TrackTranscriptEntity) -> Unit,
+    onToggleRomanizeLyrics: () -> Unit,
     onFetchOnlineLyrics: () -> Unit,
     onSearchOnlineLyrics: (String) -> Unit,
     onApplyOnlineLyrics: (LrcLibCandidate) -> Unit,
@@ -327,10 +331,13 @@ fun PlayerScreen(
                         if (lyricsActive) {
                             InlineLyricsStage(
                                 lines = transcriptLines,
+                                romanizeLyrics = romanizeLyrics,
+                                romanizedLyricsMap = romanizedLyricsMap,
                                 positionMsFlow = positionMsFlow,
                                 isFetchingLyrics = isFetchingLyrics,
                                 tapToSyncMode = tapToSyncMode,
                                 onToggleTapToSync = { tapToSyncMode = !tapToSyncMode },
+                                onToggleRomanize = onToggleRomanizeLyrics,
                                 onSeek = onSeek,
                                 onSyncLine = onSyncTranscriptLine,
                                 onAutoFetchOnline = onFetchOnlineLyrics,
@@ -456,6 +463,7 @@ fun PlayerScreen(
                     amplitudes = waveformBars,
                     positionMsFlow = positionMsFlow,
                     durationMs = durationMs,
+                    isPlaying = isPlaying,
                     markers = markers,
                     selectedMarker = selectedMarker,
                     abLoop = abLoop,
@@ -818,6 +826,7 @@ private fun PlayerWaveformSection(
     amplitudes: List<Float>,
     positionMsFlow: StateFlow<Long>,
     durationMs: Long,
+    isPlaying: Boolean,
     markers: List<TrackMarkerEntity>,
     selectedMarker: TrackMarkerEntity?,
     abLoop: AbLoopState,
@@ -852,6 +861,7 @@ private fun PlayerWaveformSection(
             durationMs = durationMs,
             markers = markers,
             selectedMarkerId = activePin?.id,
+            isPlaying = isPlaying,
             abLoop = abLoop,
             onSeek = onSeek,
             onMarkerTap = onMarkerTap
@@ -954,10 +964,13 @@ private fun PinDescriptionOrCoverStage(
 @Composable
 private fun InlineLyricsStage(
     lines: List<TrackTranscriptEntity>,
+    romanizeLyrics: Boolean,
+    romanizedLyricsMap: Map<Long, String>,
     positionMsFlow: StateFlow<Long>,
     isFetchingLyrics: Boolean,
     tapToSyncMode: Boolean,
     onToggleTapToSync: () -> Unit,
+    onToggleRomanize: () -> Unit,
     onSeek: (Long) -> Unit,
     onSyncLine: (TrackTranscriptEntity) -> Unit,
     onAutoFetchOnline: () -> Unit,
@@ -992,13 +1005,14 @@ private fun InlineLyricsStage(
             )
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header bar ala studio LRCLIB
+            // Header bar ala studio LRCLIB (horizontal scroll aman di semua ukuran layar)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1047,7 +1061,7 @@ private fun InlineLyricsStage(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     if (tapToSyncMode && lines.isNotEmpty()) {
                         val nextLine = lines.firstOrNull { it.startMs == null } ?: lines.last()
@@ -1062,6 +1076,18 @@ private fun InlineLyricsStage(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
+                    // Tombol cepat Romaji/Alfabet (ABC) <-> Aksara Asli
+                    Text(
+                        text = if (romanizeLyrics) "ABC" else "原文",
+                        style = NotaraMono.eyebrow,
+                        color = if (romanizeLyrics) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (romanizeLyrics) MaterialTheme.colorScheme.primary else ext.glassInset)
+                            .border(1.dp, if (romanizeLyrics) MaterialTheme.colorScheme.primary else ext.hairlineBorder, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onToggleRomanize)
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -1160,7 +1186,9 @@ private fun InlineLyricsStage(
                 ) {
                     itemsIndexed(lines, key = { _, item -> item.id }) { idx, line ->
                         val isActive = idx == activeIndex
-                        Box(
+                        val romanized = if (romanizeLyrics) romanizedLyricsMap[line.id] else null
+                        val mainText = romanized ?: line.text
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
@@ -1170,15 +1198,23 @@ private fun InlineLyricsStage(
                                     else if (line.startMs != null) onSeek(line.startMs)
                                 }
                                 .padding(vertical = 5.dp, horizontal = 8.dp),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = line.text,
+                                text = mainText,
                                 style = if (isActive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Normal,
-                                color = if (isActive) ext.accentBright else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f),
+                                color = if (isActive) ext.accentBright else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                                 textAlign = TextAlign.Center
                             )
+                            if (romanized != null && romanized != line.text) {
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isActive) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -1213,9 +1249,14 @@ private fun OnlineLyricsSearchSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column {
-                Text("LRCLIB · SYNCED LYRICS DATABASE", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                Text("LRCLIB · ROMAJI & MULTI-LANGUAGE SEARCH", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(2.dp))
                 Text("Cari Lirik Sinkron", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "Bebas huruf besar/kecil · mendukung Jepang, Korea, Mandarin & otomatis konversi ke Romaji.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Row(
@@ -1309,16 +1350,29 @@ private fun OnlineLyricsSearchSheet(
                                             )
                                         }
                                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else ext.glassInset
-                                            ) {
-                                                Text(
-                                                    text = if (item.hasSyncedLyrics) "SYNCED" else "PLAIN",
-                                                    style = NotaraMono.eyebrow,
-                                                    color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (item.isRomajiOrLatin) ext.emeraldStatus.copy(alpha = 0.16f) else ext.glassInset
+                                                ) {
+                                                    Text(
+                                                        text = if (item.isRomajiOrLatin) "ROMAJI" else "AUTO→ABC",
+                                                        style = NotaraMono.eyebrow,
+                                                        color = if (item.isRomajiOrLatin) ext.emeraldStatus else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else ext.glassInset
+                                                ) {
+                                                    Text(
+                                                        text = if (item.hasSyncedLyrics) "SYNCED" else "PLAIN",
+                                                        style = NotaraMono.eyebrow,
+                                                        color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
                                             }
                                             if (item.durationSec > 0) {
                                                 Text(
