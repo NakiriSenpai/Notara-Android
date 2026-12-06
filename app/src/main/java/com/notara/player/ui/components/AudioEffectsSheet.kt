@@ -95,7 +95,7 @@ fun AudioEffectsSheet(
             ) {
                 Column {
                     Text(
-                        text = "DSP ENGINE · STUDIO CONSOLE",
+                        text = strings.dspConsoleEyebrow,
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -121,7 +121,7 @@ fun AudioEffectsSheet(
                     Column {
                         Text(strings.volumeBooster, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            text = if (state.volumePercent > 100) "LoudnessEnhancer + Limiter" else "Output Nominal",
+                            text = if (state.volumePercent > 100) strings.volumeBoostActiveSub else strings.volumeNominalSub,
                             style = NotaraMono.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -194,7 +194,7 @@ fun AudioEffectsSheet(
                     Column {
                         Text(strings.eqLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            text = if (state.eqEnabled) "PRESET · ${state.eqPreset.label.uppercase()}" else "BYPASS",
+                            text = if (state.eqEnabled) "PRESET · ${strings.eqPresetLabel(state.eqPreset).uppercase()}" else strings.eqBypassLabel,
                             style = NotaraMono.eyebrow,
                             color = if (state.eqEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -213,7 +213,7 @@ fun AudioEffectsSheet(
                         FilterChip(
                             selected = isSel,
                             onClick = { onPresetSelect(preset) },
-                            label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) },
+                            label = { Text(strings.eqPresetLabel(preset), style = MaterialTheme.typography.labelMedium) },
                             shape = RoundedCornerShape(999.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
@@ -359,7 +359,7 @@ fun AudioEffectsSheet(
                         FilterChip(
                             selected = state.reverb == option,
                             onClick = { onReverbSelect(option) },
-                            label = { Text(option.label, style = MaterialTheme.typography.labelMedium) },
+                            label = { Text(strings.reverbOptionLabel(option), style = MaterialTheme.typography.labelMedium) },
                             shape = RoundedCornerShape(999.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),

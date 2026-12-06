@@ -203,10 +203,10 @@ fun SearchLibraryScreen(
                         }
                     }
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                        DropdownMenuItem(text = { Text("Terbaru") }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DATE_ADDED) })
-                        DropdownMenuItem(text = { Text("Judul A - Z") }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.TITLE_AZ) })
-                        DropdownMenuItem(text = { Text("Durasi Terpanjang") }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DURATION_DESC) })
-                        DropdownMenuItem(text = { Text("Favorit Dulu") }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.FAVORITES_FIRST) })
+                        DropdownMenuItem(text = { Text(strings.sortNewest) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DATE_ADDED) })
+                        DropdownMenuItem(text = { Text(strings.sortTitleAz) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.TITLE_AZ) })
+                        DropdownMenuItem(text = { Text(strings.sortDurationDesc) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DURATION_DESC) })
+                        DropdownMenuItem(text = { Text(strings.sortFavoritesFirst) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.FAVORITES_FIRST) })
                     }
                 }
             }
@@ -221,7 +221,7 @@ fun SearchLibraryScreen(
                 FilterChip(
                     selected = favoritesOnly,
                     onClick = onToggleFavoritesOnly,
-                    label = { Text("Favorit") },
+                    label = { Text(strings.favorites) },
                     leadingIcon = {
                         Icon(
                             imageVector = if (favoritesOnly) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -237,7 +237,7 @@ fun SearchLibraryScreen(
                     )
                 )
                 folders.forEach { folder ->
-                    val label = if (folder == "ALL_FOLDER") strings.allFolder else folder
+                    val label = if (folder == "ALL_FOLDER") strings.allFolder else strings.displayFolder(folder)
                     FilterChip(
                         selected = folder == selectedFolder,
                         onClick = { onFolderSelect(folder) },
@@ -259,15 +259,15 @@ fun SearchLibraryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val activeLabel = if (selectedFolder == "ALL_FOLDER") strings.allFolder else selectedFolder
+                val activeLabel = if (selectedFolder == "ALL_FOLDER") strings.allFolder else strings.displayFolder(selectedFolder)
                 Text(
-                    text = "${activeLabel.uppercase()} · ${filteredTracks.size} TRACKS",
+                    text = "${activeLabel.uppercase()} · ${strings.tracksUpperCount(filteredTracks.size)}",
                     style = NotaraMono.eyebrow,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (currentIndexInList >= 0) {
                     Text(
-                        text = "#${currentIndexInList + 1} AKTIF",
+                        text = strings.activeTrackBadge(currentIndexInList + 1),
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
@@ -476,7 +476,7 @@ fun PlaylistsScreen(
                     }
                     if (currentTrackPos >= 0) {
                         Text(
-                            text = "#${currentTrackPos + 1} AKTIF",
+                            text = strings.activeTrackBadge(currentTrackPos + 1),
                             style = NotaraMono.eyebrow,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
@@ -546,7 +546,7 @@ fun PlaylistsScreen(
                                         ) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(19.dp))
-                                                Text("Putar", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                                Text(strings.playBtn, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
                                             }
                                         }
                                         FilledTonalButton(
@@ -557,7 +557,7 @@ fun PlaylistsScreen(
                                         ) {
                                             Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(5.dp))
-                                            Text("Acak")
+                                            Text(strings.shuffle)
                                         }
                                         Surface(
                                             shape = CircleShape,
@@ -582,7 +582,7 @@ fun PlaylistsScreen(
                                 OutlinedTextField(
                                     value = playlistSearch,
                                     onValueChange = { playlistSearch = it },
-                                    placeholder = { Text("Cari dalam ${openedPlaylist.name}...", style = MaterialTheme.typography.bodySmall) },
+                                    placeholder = { Text(strings.searchInPlaylistHint(openedPlaylist.name), style = MaterialTheme.typography.bodySmall) },
                                     leadingIcon = { Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) },
                                     trailingIcon = {
                                         if (playlistSearch.isNotEmpty()) {
@@ -607,7 +607,7 @@ fun PlaylistsScreen(
                         if (displayedTracks.isEmpty()) {
                             item(key = "pl_empty") {
                                 Text(
-                                    text = if (plTracks.isEmpty()) strings.emptyPlaylistDetail else "Tidak ada lagu yang cocok dengan pencarian.",
+                                    text = if (plTracks.isEmpty()) strings.emptyPlaylistDetail else strings.noMatchingSearch,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 8.dp)
@@ -647,7 +647,7 @@ fun PlaylistsScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                            Text(strings.displayArtist(track.artist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                             Text("· ${formatTimeMs(track.durationMs)}", style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
                                         }
                                     }
@@ -658,12 +658,12 @@ fun PlaylistsScreen(
                                         }
                                         DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
                                             DropdownMenuItem(
-                                                text = { Text("Putar Berikutnya") },
+                                                text = { Text(strings.playNextMenu) },
                                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
                                                 onClick = { rowMenu = false; onPlayNext(track) }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Hapus dari Playlist") },
+                                                text = { Text(strings.removeFromPlaylist) },
                                                 leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                                                 onClick = { rowMenu = false; onRemoveTrackFromPlaylist(openedPlaylist.id, track.trackHash) }
                                             )
@@ -703,7 +703,7 @@ fun PlaylistsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("COLLECTIONS", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                            Text(strings.collectionsEyebrow, style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
                             Text(strings.playlists, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
                         }
                         Box(
@@ -821,6 +821,7 @@ private fun JumpToCurrentTrackPill(
     onClick: () -> Unit
 ) {
     val ext = LocalNotaraColors.current
+    val strings = LocalNotaraStrings.current
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -841,7 +842,7 @@ private fun JumpToCurrentTrackPill(
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Ke #$trackIndex",
+                text = strings.jumpToTrackPill(trackIndex),
                 style = NotaraMono.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -906,7 +907,7 @@ private fun TrackListRow(
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
-                    text = track.artist,
+                    text = strings.displayArtist(track.artist),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -934,8 +935,8 @@ private fun TrackListRow(
                 Icon(Icons.Rounded.MoreVert, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(text = { Text("Putar Berikutnya") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) }, onClick = { menuExpanded = false; onPlayNext() })
-                DropdownMenuItem(text = { Text("Edit Judul & Artis (File Asli)") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onEditMetadata() })
+                DropdownMenuItem(text = { Text(strings.playNextMenu) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) }, onClick = { menuExpanded = false; onPlayNext() })
+                DropdownMenuItem(text = { Text(strings.editTagTitle) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onEditMetadata() })
                 DropdownMenuItem(text = { Text(strings.addToPlaylist) }, leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) }, onClick = { menuExpanded = false; onAddToPlaylist() })
                 DropdownMenuItem(text = { Text(strings.changeTrackPhoto) }, leadingIcon = { Icon(Icons.Rounded.Image, null) }, onClick = { menuExpanded = false; onPickCover() })
                 if (customCoverPath != null) {

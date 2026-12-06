@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.notara.player.data.LibraryFilterConfig
 import com.notara.player.ui.formatTimeMs
 import com.notara.player.ui.i18n.AppLanguage
+import com.notara.player.ui.i18n.LocalNotaraStrings
 import com.notara.player.ui.theme.AppThemePreset
 import com.notara.player.ui.theme.LocalNotaraColors
 import com.notara.player.ui.theme.NotaraMono
@@ -80,6 +81,7 @@ fun SettingsSheet(
     onDismiss: () -> Unit
 ) {
     val ext = LocalNotaraColors.current
+    val strings = LocalNotaraStrings.current
     var showAllFolders by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -102,18 +104,18 @@ fun SettingsSheet(
             ) {
                 Column {
                     Text(
-                        text = "NOTARA · v5.3.0",
+                        text = "NOTARA · v5.4.0",
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Notara Settings",
+                        text = strings.settingsTitle,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
-                // Status pill ala website (0% Internet · Auto-Sync)
+                // Status pill ala website
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = ext.glassSurface,
@@ -131,7 +133,7 @@ fun SettingsSheet(
                                 .background(if (isBackgroundSyncing) MaterialTheme.colorScheme.primary else ext.emeraldStatus)
                         )
                         Text(
-                            text = if (isBackgroundSyncing) "SYNCING..." else "AUTO-SYNC ON",
+                            text = if (isBackgroundSyncing) strings.syncingBadge else strings.autoSyncOnBadge,
                             style = NotaraMono.eyebrow,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -156,9 +158,9 @@ fun SettingsSheet(
                         Icon(Icons.Rounded.Palette, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("THEME", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.themeCardEyebrow, style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(2.dp))
-                            Text(themePreset.displayName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(strings.themeName(themePreset), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -174,7 +176,7 @@ fun SettingsSheet(
                         Icon(Icons.Rounded.Language, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("LANGUAGE", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.languageCardEyebrow, style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(2.dp))
                             Text(language.nativeName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
@@ -209,9 +211,9 @@ fun SettingsSheet(
                         ) {
                             Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             Column {
-                                Text("Auto-Lirik Sinkron (LRCLIB)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(strings.autoLyricsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = "Otomatis ambil lirik berjalan (.lrc) dengan prioritas Romaji lalu simpan offline.",
+                                    text = strings.autoLyricsDesc,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -228,9 +230,9 @@ fun SettingsSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("Konversi Lirik ke Alfabet (Romaji)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(strings.romanizeLyricsTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = "Otomatis ubah lirik Jepang (Kanji/Kana → Romaji), Korea, & Mandarin ke alfabet.",
+                                text = strings.romanizeLyricsDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -260,7 +262,7 @@ fun SettingsSheet(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Bedtime, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                            Text("Sleep Timer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(strings.sleepTimerTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
                         if (sleepTimerRemainingMs != null) {
                             Text(
@@ -269,11 +271,11 @@ fun SettingsSheet(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         } else {
-                            Text("OFF", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.sleepTimerOff.uppercase(), style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Text(
-                        text = "Otomatis mengecilkan volume halus (fade-out) lalu menjeda musik.",
+                        text = strings.sleepTimerDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -281,7 +283,7 @@ fun SettingsSheet(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(0 to "Off", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, label) ->
+                        listOf(0 to strings.sleepTimerOff, 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, label) ->
                             val selected = if (mins == 0) sleepTimerRemainingMs == null else false
                             FilterChip(
                                 selected = selected,
@@ -307,9 +309,9 @@ fun SettingsSheet(
                     .border(1.dp, ext.hairlineBorder, RoundedCornerShape(20.dp))
             ) {
                 Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Filter Durasi Minimum Audio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(strings.minDurationTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Sembunyikan rekaman pendek atau nada notifikasi di bawah durasi ini.",
+                        text = strings.minDurationDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -340,7 +342,7 @@ fun SettingsSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Sembunyikan Folder (${filterConfig.hiddenFolders.size}/${allFolders.size})",
+                                text = strings.hideFoldersTitle(filterConfig.hiddenFolders.size, allFolders.size),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -353,7 +355,7 @@ fun SettingsSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (showAllFolders) "Ringkas" else "Lihat semua",
+                                        text = if (showAllFolders) strings.collapseLabel else strings.showAllLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -378,7 +380,7 @@ fun SettingsSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = folder,
+                                    text = strings.displayFolder(folder),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                                 )
@@ -398,9 +400,9 @@ fun SettingsSheet(
                     .border(1.dp, ext.hairlineBorder, RoundedCornerShape(20.dp))
             ) {
                 Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Backup & Restore Penuh (1 File)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(strings.backupSectionTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Simpan seluruh playlist, favorit, pin + deskripsi, transkrip, dan filter folder ke 1 file JSON.",
+                        text = strings.backupSectionDesc,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -415,7 +417,7 @@ fun SettingsSheet(
                         ) {
                             Icon(Icons.Rounded.Backup, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Backup")
+                            Text(strings.backupBtn)
                         }
                         OutlinedButton(
                             onClick = { onDismiss(); onRestoreFullBackup() },
@@ -424,7 +426,7 @@ fun SettingsSheet(
                         ) {
                             Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Restore")
+                            Text(strings.restoreBtn)
                         }
                     }
                     OutlinedButton(
@@ -434,7 +436,7 @@ fun SettingsSheet(
                     ) {
                         Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Pindai Ulang Manual")
+                        Text(strings.manualRescanBtn)
                     }
                 }
             }

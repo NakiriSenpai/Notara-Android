@@ -135,7 +135,7 @@ fun HomeScreen(
                             )
                         }
                         Text(
-                            text = "OFFLINE AUDIO · $totalTrackCount TRACKS",
+                            text = strings.offlineAudioTracks(totalTrackCount),
                             style = NotaraMono.eyebrow,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -215,13 +215,13 @@ fun HomeScreen(
                                         .background(if (isHeroCurrentlyPlaying && isPlaying) ext.emeraldStatus else MaterialTheme.colorScheme.primary)
                                 )
                                 Text(
-                                    text = if (isHeroCurrentlyPlaying && isPlaying) "NOW PLAYING" else "RESUME SESSION",
+                                    text = if (isHeroCurrentlyPlaying && isPlaying) strings.nowPlayingEyebrow else strings.resumeSessionEyebrow,
                                     style = NotaraMono.eyebrow,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Text(
-                                text = heroTrack.folderName.uppercase(),
+                                text = strings.displayFolder(heroTrack.folderName).uppercase(),
                                 style = NotaraMono.eyebrow,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -251,7 +251,7 @@ fun HomeScreen(
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Text(
-                                    text = heroTrack.artist,
+                                    text = strings.displayArtist(heroTrack.artist),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -302,22 +302,22 @@ fun HomeScreen(
             ) {
                 HomeQuickTile(
                     icon = Icons.Rounded.Shuffle,
-                    title = "Acak",
-                    subtitle = "$totalTrackCount LAGU",
+                    title = strings.shuffle,
+                    subtitle = strings.tracksUpperCount(totalTrackCount),
                     onClick = onQuickShuffleAll,
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickTile(
                     icon = Icons.Rounded.Favorite,
-                    title = "Favorit",
-                    subtitle = "$favoriteCount LAGU",
+                    title = strings.favorites,
+                    subtitle = strings.tracksUpperCount(favoriteCount),
                     onClick = onQuickOpenFavorites,
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickTile(
                     icon = Icons.Rounded.LibraryMusic,
                     title = strings.allSongs,
-                    subtitle = "JELAJAHI",
+                    subtitle = strings.exploreLabel,
                     onClick = onQuickOpenLibrary,
                     modifier = Modifier.weight(1f)
                 )
@@ -337,12 +337,12 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text(
-                                text = "RECENT SESSIONS",
+                                text = strings.recentSessionsEyebrow,
                                 style = NotaraMono.eyebrow,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Recently Played",
+                                text = strings.recentlyPlayedTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -383,7 +383,7 @@ fun HomeScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = track.artist,
+                                        text = strings.displayArtist(track.artist),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -402,7 +402,7 @@ fun HomeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                     Text(
-                        text = "CURATED COLLECTIONS",
+                        text = strings.collectionsEyebrow,
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary
                     )

@@ -38,6 +38,8 @@ import com.notara.player.data.model.ReverbOption
 import com.notara.player.playback.NotaraPlaybackService
 import com.notara.player.ui.i18n.AppLanguage
 import com.notara.player.ui.i18n.LanguagePreferences
+import com.notara.player.ui.i18n.NotaraStrings
+import com.notara.player.ui.i18n.stringsFor
 import com.notara.player.ui.theme.AppThemePreset
 import com.notara.player.ui.theme.ThemePreferences
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +103,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _language = MutableStateFlow(LanguagePreferences.load(application))
     val language: StateFlow<AppLanguage> = _language.asStateFlow()
+
+    private val currentStrings: NotaraStrings get() = stringsFor(_language.value)
 
     private val _filterConfig = MutableStateFlow(LibraryFilterPreferences.load(application))
     val filterConfig: StateFlow<LibraryFilterConfig> = _filterConfig.asStateFlow()
@@ -477,11 +481,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     restoreLastPlayedTrackIfIdle(res.tracks)
                     when {
                         res.addedCount > 0 && res.removedCount > 0 ->
-                            _statusMessage.value = "+${res.addedCount} baru, -${res.removedCount} dihapus"
+                            _statusMessage.value = currentStrings.syncAddedAndRemoved(res.addedCount, res.removedCount)
                         res.addedCount > 0 ->
-                            _statusMessage.value = "+${res.addedCount} lagu baru disinkronkan"
+                            _statusMessage.value = currentStrings.syncAdded(res.addedCount)
                         res.removedCount > 0 ->
-                            _statusMessage.value = "${res.removedCount} file dihapus disinkronkan"
+                            _statusMessage.value = currentStrings.syncRemoved(res.removedCount)
                     }
                 }
             }
@@ -510,7 +514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val scanned = repository.scanAndCacheLocalTracks()
                 _rawTracks.value = scanned
                 PlaybackPreferences.saveMediaStoreVersion(app, repository.currentMediaStoreVersion())
-                _statusMessage.value = "${scanned.size} audio lokal disinkronkan"
+                _statusMessage.value = currentStrings.syncCompletedCount(scanned.size)
             } finally {
                 _isScanning.value = false
                 _isBackgroundSyncing.value = false
@@ -581,7 +585,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val updatedQueue = currentQ.toMutableList().apply { add(insertIndex, track) }
         _currentQueue.value = updatedQueue
         mc.addMediaItem(insertIndex, toMediaItem(track))
-        _statusMessage.value = "Putar berikutnya: ${track.title}"
+        _statusMessage.value = currentStrings.playNextStatus(track.title)
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
@@ -589,12 +593,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (minutes <= 0) {
             _sleepTimerRemainingMs.value = null
             controller?.volume = 1f
-            _statusMessage.value = "Sleep Timer dimatikan"
+            _statusMessage.value = currentStrings.sleepTimerDisabledStatus
             return
         }
         val totalMs = minutes * 60_000L
         _sleepTimerRemainingMs.value = totalMs
-        _statusMessage.value = "Sleep Timer: $minutes menit"
+        _statusMessage.value = currentStrings.sleepTimerSetStatus(minutes)
         sleepTimerJob = viewModelScope.launch {
             val endElapsed = SystemClock.elapsedRealtime() + totalMs
             while (true) {
@@ -608,7 +612,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     controller?.pause()
                     controller?.volume = 1f
                     _sleepTimerRemainingMs.value = null
-                    _statusMessage.value = "Sleep Timer selesai — audio dijeda"
+                    _statusMessage.value = currentStrings.sleepTimerDoneStatus
                     break
                 }
                 delay(500L)
@@ -652,9 +656,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         PlaybackPreferences.saveRepeatMode(app, next)
         controller?.repeatMode = toPlayerRepeatMode(next)
         _statusMessage.value = when (next) {
-            NotaraRepeatMode.ALL -> "Repeat Playlist"
-            NotaraRepeatMode.ONE -> "Repeat 1 Lagu"
-            NotaraRepeatMode.OFF -> "Repeat Off"
+            NotaraRepeatMode.ALL -> currentStrings.repeatPlaylistStatus
+            NotaraRepeatMode.ONE -> currentStrings.repeatOneStatus
+            NotaraRepeatMode.OFF -> currentStrings.repeatOffStatus
         }
     }
 
@@ -679,9 +683,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _currentTrack.value = _currentTrack.value?.copy(title = cleanTitle, artist = cleanArtist)
                     }
                     _statusMessage.value = if (res.wroteFileTag) {
-                        "Judul & artis disimpan ke file asli"
+                        currentStrings.tagSavedToFileStatus
                     } else {
-                        "Judul & artis diperbarui di MediaStore"
+                        currentStrings.tagUpdatedMediaStoreStatus
                     }
                 }
                 is TagWriteResult.Error -> {
@@ -883,7 +887,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleRomanizeLyrics() {
         val next = !_romanizeLyrics.value
         setRomanizeLyrics(next)
-        _statusMessage.value = if (next) "Lirik Romaji / Alfabet aktif" else "Menampilkan aksara asli"
+        _statusMessage.value = if (next) currentStrings.romajiEnabledStatus else currentStrings.originalScriptStatus
     }
 
     private fun maybeAutoFetchLyrics(track: LocalTrack, force: Boolean) {
@@ -902,13 +906,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.saveTranscriptFromRaw(track.trackHash, lyricsText)
                     if (_currentTrack.value?.trackHash == track.trackHash) {
                         _statusMessage.value = when {
-                            candidate.hasSyncedLyrics && candidate.isRomajiOrLatin -> "Lirik Romaji sinkron ditemukan"
-                            candidate.hasSyncedLyrics -> "Lirik sinkron ditemukan (auto-Romaji)"
-                            else -> "Lirik teks ditemukan (LRCLIB)"
+                            candidate.hasSyncedLyrics && candidate.isRomajiOrLatin -> currentStrings.lyricsFoundRomajiSynced
+                            candidate.hasSyncedLyrics -> currentStrings.lyricsFoundSyncedAutoRomaji
+                            else -> currentStrings.lyricsFoundPlain
                         }
                     }
                 } else if (force) {
-                    _statusMessage.value = "Lirik otomatis belum ketemu — coba Cari Manual"
+                    _statusMessage.value = currentStrings.lyricsAutoNotFound
                 }
             } finally {
                 _isFetchingLyrics.value = false
@@ -932,10 +936,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val results = LrcLibClient.searchLyrics(clean, preferRomaji = _romanizeLyrics.value)
                 _lyricsSearchResults.value = results
                 if (results.isEmpty()) {
-                    _lyricsSearchError.value = "Lirik tidak ditemukan untuk \"$clean\". Coba ketik judul saja atau versi Romaji/Inggris."
+                    _lyricsSearchError.value = currentStrings.lyricsSearchNotFound(clean)
                 }
             } catch (_: Exception) {
-                _lyricsSearchError.value = "Gagal terhubung ke LRCLIB. Periksa koneksi internet."
+                _lyricsSearchError.value = currentStrings.lyricsSearchNetworkError
             } finally {
                 _isSearchingLyrics.value = false
             }
@@ -948,9 +952,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveTranscriptFromRaw(track.trackHash, text)
             _statusMessage.value = if (candidate.hasSyncedLyrics) {
-                "Lirik sinkron tersimpan offline"
+                currentStrings.lyricsSavedSyncedOffline
             } else {
-                "Lirik tersimpan offline"
+                currentStrings.lyricsSavedOffline
             }
         }
     }
@@ -968,7 +972,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val shifted = repository.shiftTranscriptTimestamps(track.trackHash, deltaMs)
             if (shifted) {
                 val secLabel = if (deltaMs > 0) "+%.1fs".format(deltaMs / 1000f) else "%.1fs".format(deltaMs / 1000f)
-                _statusMessage.value = "Timing lirik digeser $secLabel"
+                _statusMessage.value = currentStrings.lyricsOffsetShifted(secLabel)
             }
         }
     }
@@ -1019,9 +1023,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         minDurationSec = parsed.minDurationSec
                     )
                 }
-                _statusMessage.value = "Backup restored!"
+                _statusMessage.value = currentStrings.backupRestoredStatus
             } else {
-                _statusMessage.value = "Invalid backup file"
+                _statusMessage.value = currentStrings.backupInvalidStatus
             }
         }
     }

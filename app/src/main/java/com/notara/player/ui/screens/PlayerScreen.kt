@@ -253,7 +253,7 @@ fun PlayerScreen(
                     title = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                             Text(track.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(strings.displayArtist(track.artist), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     },
                     actions = {
@@ -279,7 +279,7 @@ fun PlayerScreen(
                                     onClick = { showMoreMenu = false; onOpenEffects() }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Edit Judul & Artis (File Asli)") },
+                                    text = { Text(strings.editTagTitle) },
                                     leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                                     onClick = { showMoreMenu = false; onEditTrackMetadata() }
                                 )
@@ -674,9 +674,9 @@ fun PlayerScreen(
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
-                Text("UP NEXT · ${queue.size} TRACKS", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                Text(strings.upNextEyebrow(queue.size), style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(2.dp))
-                Text("Antrean Putar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Text(strings.queueTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
                     state = queueListState,
@@ -720,7 +720,7 @@ fun PlayerScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(item.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(strings.displayArtist(item.artist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
                             Text(formatTimeMs(item.durationMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -1078,7 +1078,7 @@ private fun InlineLyricsStage(
                     }
                     // Tombol cepat Romaji/Alfabet (ABC) <-> Aksara Asli
                     Text(
-                        text = if (romanizeLyrics) "ABC" else "原文",
+                        text = if (romanizeLyrics) "ABC" else strings.originalScriptChip,
                         style = NotaraMono.eyebrow,
                         color = if (romanizeLyrics) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -1101,7 +1101,7 @@ private fun InlineLyricsStage(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
-                            Text("Cari", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text(strings.searchBtnShort, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                     IconButton(onClick = onOpenEdit, modifier = Modifier.size(28.dp)) {
@@ -1130,7 +1130,7 @@ private fun InlineLyricsStage(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.4.dp, color = MaterialTheme.colorScheme.primary)
-                        Text("Mencari lirik sinkron di LRCLIB...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(strings.fetchingLyricsText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             } else if (lines.isEmpty()) {
@@ -1155,7 +1155,7 @@ private fun InlineLyricsStage(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
-                                    Text("Auto LRCLIB", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                    Text(strings.autoLrcLibBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
                                 }
                             }
                             Surface(
@@ -1171,7 +1171,7 @@ private fun InlineLyricsStage(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                    Text("Cari Manual", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(strings.manualSearchBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1235,6 +1235,7 @@ private fun OnlineLyricsSearchSheet(
     onDismiss: () -> Unit
 ) {
     val ext = LocalNotaraColors.current
+    val strings = LocalNotaraStrings.current
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
 
     ModalBottomSheet(
@@ -1249,11 +1250,11 @@ private fun OnlineLyricsSearchSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column {
-                Text("LRCLIB · ROMAJI & MULTI-LANGUAGE SEARCH", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                Text(strings.searchLyricsSheetEyebrow, style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(2.dp))
-                Text("Cari Lirik Sinkron", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Text(strings.searchLyricsSheetTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                 Text(
-                    text = "Bebas huruf besar/kecil · mendukung Jepang, Korea, Mandarin & otomatis konversi ke Romaji.",
+                    text = strings.searchLyricsSheetSub,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1267,7 +1268,7 @@ private fun OnlineLyricsSearchSheet(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Ketik judul / artis (mis. back number Happy End)") },
+                    placeholder = { Text(strings.searchLyricsPlaceholder) },
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -1282,7 +1283,7 @@ private fun OnlineLyricsSearchSheet(
                         .clickable { onSearch(query) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Cari", tint = MaterialTheme.colorScheme.onPrimary)
+                    Icon(Icons.Rounded.Search, contentDescription = strings.searchBtnShort, tint = MaterialTheme.colorScheme.onPrimary)
                 }
             }
 
@@ -1304,7 +1305,7 @@ private fun OnlineLyricsSearchSheet(
                     }
                     results.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Ketik judul lagu atau artis lalu tekan ikon cari.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(strings.searchLyricsEmptyHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     else -> {
@@ -1356,7 +1357,7 @@ private fun OnlineLyricsSearchSheet(
                                                     color = if (item.isRomajiOrLatin) ext.emeraldStatus.copy(alpha = 0.16f) else ext.glassInset
                                                 ) {
                                                     Text(
-                                                        text = if (item.isRomajiOrLatin) "ROMAJI" else "AUTO→ABC",
+                                                        text = if (item.isRomajiOrLatin) strings.badgeRomaji else strings.badgeAutoAbc,
                                                         style = NotaraMono.eyebrow,
                                                         color = if (item.isRomajiOrLatin) ext.emeraldStatus else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
@@ -1367,7 +1368,7 @@ private fun OnlineLyricsSearchSheet(
                                                     color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else ext.glassInset
                                                 ) {
                                                     Text(
-                                                        text = if (item.hasSyncedLyrics) "SYNCED" else "PLAIN",
+                                                        text = if (item.hasSyncedLyrics) strings.badgeSynced else strings.badgePlain,
                                                         style = NotaraMono.eyebrow,
                                                         color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)

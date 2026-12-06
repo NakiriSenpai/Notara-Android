@@ -296,7 +296,7 @@ private fun NotaraRoot(viewModel: MainViewModel) {
         if (result.resultCode == Activity.RESULT_OK && pending != null) {
             viewModel.saveEditedTrackMetadata(pending.first, pending.second, pending.third)
         } else if (pending != null) {
-            Toast.makeText(context, "Izin ubah file asli dibatalkan", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, strings.writePermissionCancelled, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -542,21 +542,21 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                     NavigationBarItem(
                                         selected = bottomTab == 0,
                                         onClick = { bottomTab = 0 },
-                                        icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
-                                        label = { Text("Home") },
+                                        icon = { Icon(Icons.Rounded.Home, contentDescription = strings.navHome) },
+                                        label = { Text(strings.navHome) },
                                         colors = itemColors
                                     )
                                     NavigationBarItem(
                                         selected = bottomTab == 1,
                                         onClick = { bottomTab = 1 },
-                                        icon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
-                                        label = { Text("Search") },
+                                        icon = { Icon(Icons.Rounded.Search, contentDescription = strings.navSearch) },
+                                        label = { Text(strings.navSearch) },
                                         colors = itemColors
                                     )
                                     NavigationBarItem(
                                         selected = bottomTab == 2,
                                         onClick = { bottomTab = 2 },
-                                        icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Playlists") },
+                                        icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = strings.playlists) },
                                         label = { Text(strings.playlists) },
                                         colors = itemColors
                                     )
@@ -738,25 +738,25 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                     var artistInput by remember(metaTrack) { mutableStateOf(metaTrack.artist) }
                     AlertDialog(
                         onDismissRequest = { editingMetadataTrack = null },
-                        title = { Text("Edit Judul & Artis (File Asli)") },
+                        title = { Text(strings.editTagTitle) },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "Perubahan akan ditulis langsung ke tag file audio asli dan MediaStore Android.",
+                                    text = strings.editTagHint,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 OutlinedTextField(
                                     value = titleInput,
                                     onValueChange = { titleInput = it },
-                                    label = { Text("Judul Lagu") },
+                                    label = { Text(strings.songTitleLabel) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
                                     value = artistInput,
                                     onValueChange = { artistInput = it },
-                                    label = { Text("Nama Artis") },
+                                    label = { Text(strings.artistNameLabel) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -871,8 +871,9 @@ private fun WavyFloatingMiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val strings = LocalNotaraStrings.current
                 Text(
-                    text = track.artist,
+                    text = strings.displayArtist(track.artist),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
