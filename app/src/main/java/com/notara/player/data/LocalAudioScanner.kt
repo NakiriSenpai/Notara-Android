@@ -12,6 +12,56 @@ import java.security.MessageDigest
 
 class LocalAudioScanner(private val context: Context) {
 
+    /**
+     * Versi MediaStore saat ini (API 29+ = binder call < 1ms).
+     * Dipakai untuk short-circuit auto-sync agar 0% beban saat tidak ada perubahan file.
+     */
+    fun getMediaStoreVersion(): String {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL)
+            } else {
+                "legacy"
+            }
+        }.getOrDefault("unknown")
+    }
+
+    /**
+     * Fingerprint sangat ringan: hanya membaca kolom _ID dan SIZE (tanpa parsing teks / SHA-256).
+     * Rata-rata < 10ms bahkan untuk 1.500+ file audio.
+     */
+    suspend fun readAudioIdSizeMap(): Map<Long, Long> = withContext(Dispatchers.IO) {
+        val result = HashMap<Long, Long>(256)
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.SIZE
+        )
+        val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
+        val selectionArgs = arrayOf("3000")
+
+        runCatching {
+            context.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                while (cursor.moveToNext()) {
+                    result[cursor.getLong(idCol)] = cursor.getLong(sizeCol)
+                }
+            }
+        }
+        result
+    }
+
     suspend fun scanAllAudio(): List<LocalTrack> = withContext(Dispatchers.IO) {
         val tracks = mutableListOf<LocalTrack>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

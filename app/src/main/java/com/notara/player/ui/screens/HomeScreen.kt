@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
@@ -47,7 +50,10 @@ import com.notara.player.data.model.LocalTrack
 import com.notara.player.ui.components.CozyArtwork
 import com.notara.player.ui.components.MiniWaveformProgressBar
 import com.notara.player.ui.components.NotaraBrandIcon
+import com.notara.player.ui.formatTimeMs
 import com.notara.player.ui.i18n.LocalNotaraStrings
+import com.notara.player.ui.theme.LocalNotaraColors
+import com.notara.player.ui.theme.NotaraMono
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -60,11 +66,13 @@ fun HomeScreen(
     durationMs: Long,
     favoriteCount: Int,
     totalTrackCount: Int,
+    sleepTimerRemainingMs: Long?,
     recentlyPlayed: List<LocalTrack>,
     fallbackTracks: List<LocalTrack>,
     playlists: List<PlaylistEntity>,
     playlistTrackMap: Map<Long, List<String>>,
     customCovers: Map<String, String>,
+    listState: LazyListState = rememberLazyListState(),
     onOpenSettings: () -> Unit,
     onHeroCardClick: (LocalTrack) -> Unit,
     onHeroPlayPause: (LocalTrack) -> Unit,
@@ -77,27 +85,29 @@ fun HomeScreen(
     onCreatePlaylistClick: () -> Unit
 ) {
     val strings = LocalNotaraStrings.current
+    val ext = LocalNotaraColors.current
     val recentList = if (recentlyPlayed.isNotEmpty()) recentlyPlayed else fallbackTracks.take(10)
 
-    // Pendar lampu amber hangat Tokyo Midnight di bagian atas agar halaman tidak polos/flat
+    // Pendar ambient Liquid Amber & Rose halus khas website Notara
     val ambientTopGlow = Brush.verticalGradient(
         colorStops = arrayOf(
-            0.00f to MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-            0.28f to MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
-            0.55f to MaterialTheme.colorScheme.background,
+            0.00f to MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.12f),
+            0.26f to MaterialTheme.colorScheme.secondary.copy(alpha = if (ext.isDark) 0.05f else 0.03f),
+            0.52f to MaterialTheme.colorScheme.background,
             1.00f to MaterialTheme.colorScheme.background
         )
     )
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .background(ambientTopGlow),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 114.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // 1. Top Header: Logo Huruf N Waveform + Notara | Tombol Settings
+        // 1. Top Header selaras website: [Logo N-Waveform] Notara ●   |   [Sleep / Settings]
         item {
             Row(
                 modifier = Modifier
@@ -107,56 +117,127 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NotaraBrandIcon(size = 36.dp)
+                    NotaraBrandIcon(size = 38.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Notara",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                text = "Notara",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                        Text(
+                            text = "OFFLINE AUDIO · $totalTrackCount TRACKS",
+                            style = NotaraMono.eyebrow,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                    modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), CircleShape)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.primary)
+                    if (sleepTimerRemainingMs != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .border(1.dp, ext.accentBorder, RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenSettings)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Bedtime, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                Text(formatTimeMs(sleepTimerRemainingMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = ext.glassSurface,
+                        modifier = Modifier.border(1.dp, ext.hairlineBorder, CircleShape)
+                    ) {
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
         }
 
-        // 2. Hero Card Desain 17 (Cover kiri, Judul/Artis, Play Kanan Atas, Real Mini Waveform + Durasi)
+        // 2. Acoustic Obsidian Hero Card (Smoked Glass + Specular Border + Liquid Amber Squircle CTA)
         if (heroTrack != null) {
             item {
                 val cardGradient = Brush.linearGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                        MaterialTheme.colorScheme.surfaceVariant,
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.14f),
+                        ext.glassSurface,
+                        MaterialTheme.colorScheme.secondary.copy(alpha = if (ext.isDark) 0.10f else 0.08f)
                     )
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(ext.glassSurface)
                         .background(cardGradient)
-                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f), RoundedCornerShape(24.dp))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(listOf(ext.accentBorder, ext.hairlineBorder)),
+                            shape = RoundedCornerShape(26.dp)
+                        )
                         .clickable { onHeroCardClick(heroTrack) }
                         .padding(16.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isHeroCurrentlyPlaying && isPlaying) ext.emeraldStatus else MaterialTheme.colorScheme.primary)
+                                )
+                                Text(
+                                    text = if (isHeroCurrentlyPlaying && isPlaying) "NOW PLAYING" else "RESUME SESSION",
+                                    style = NotaraMono.eyebrow,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = heroTrack.folderName.uppercase(),
+                                style = NotaraMono.eyebrow,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             CozyArtwork(
                                 customCoverPath = customCovers[heroTrack.trackHash],
                                 albumArtUri = heroTrack.albumArtUri,
                                 seedKey = heroTrack.trackHash,
-                                sizeDp = 58,
-                                cornerDp = 15
+                                sizeDp = 60,
+                                cornerDp = 16
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -168,7 +249,7 @@ fun HomeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
-                                Spacer(Modifier.height(2.dp))
+                                Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = heroTrack.artist,
                                     style = MaterialTheme.typography.bodySmall,
@@ -178,20 +259,21 @@ fun HomeScreen(
                                 )
                             }
                             Spacer(Modifier.width(10.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                shadowElevation = 4.dp,
-                                modifier = Modifier.size(44.dp).clickable { onHeroPlayPause(heroTrack) }
+                            // Liquid Amber Gradient Squircle CTA ala website mockup
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(ext.primaryButtonBrush)
+                                    .clickable { onHeroPlayPause(heroTrack) },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isHeroCurrentlyPlaying && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (isHeroCurrentlyPlaying && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
                         }
 
@@ -210,7 +292,7 @@ fun HomeScreen(
             }
         }
 
-        // 3. Quick Cozy Action Strip (mengisi Home agar kaya & fungsional)
+        // 3. Bento Quick Action Strip
         item {
             Row(
                 modifier = Modifier
@@ -221,21 +303,21 @@ fun HomeScreen(
                 HomeQuickTile(
                     icon = Icons.Rounded.Shuffle,
                     title = "Acak",
-                    subtitle = "$totalTrackCount lagu",
+                    subtitle = "$totalTrackCount LAGU",
                     onClick = onQuickShuffleAll,
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickTile(
                     icon = Icons.Rounded.Favorite,
                     title = "Favorit",
-                    subtitle = "$favoriteCount lagu",
+                    subtitle = "$favoriteCount LAGU",
                     onClick = onQuickOpenFavorites,
                     modifier = Modifier.weight(1f)
                 )
                 HomeQuickTile(
                     icon = Icons.Rounded.LibraryMusic,
                     title = strings.allSongs,
-                    subtitle = "Jelajahi",
+                    subtitle = "JELAJAHI",
                     onClick = onQuickOpenLibrary,
                     modifier = Modifier.weight(1f)
                 )
@@ -246,30 +328,68 @@ fun HomeScreen(
         if (recentList.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Recently Played",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 18.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column {
+                            Text(
+                                text = "RECENT SESSIONS",
+                                style = NotaraMono.eyebrow,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Recently Played",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "${recentList.size}",
+                            style = NotaraMono.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 18.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(recentList, key = { it.trackHash }) { track ->
-                            Column(
-                                modifier = Modifier.width(106.dp).clickable { onTrackClick(track, recentList) }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = ext.glassSurface,
+                                modifier = Modifier
+                                    .width(118.dp)
+                                    .border(1.dp, ext.hairlineBorder, RoundedCornerShape(18.dp))
+                                    .clickable { onTrackClick(track, recentList) }
                             ) {
-                                CozyArtwork(
-                                    customCoverPath = customCovers[track.trackHash],
-                                    albumArtUri = track.albumArtUri,
-                                    seedKey = track.trackHash,
-                                    sizeDp = 106,
-                                    cornerDp = 18
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(track.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(track.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    CozyArtwork(
+                                        customCoverPath = customCovers[track.trackHash],
+                                        albumArtUri = track.albumArtUri,
+                                        seedKey = track.trackHash,
+                                        sizeDp = 102,
+                                        cornerDp = 13
+                                    )
+                                    Spacer(Modifier.height(7.dp))
+                                    Text(
+                                        text = track.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = track.artist,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -277,15 +397,21 @@ fun HomeScreen(
             }
         }
 
-        // 5. Playlists Horizontal Photo Cards
+        // 5. Playlists Horizontal Photo Bento Cards
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = strings.playlists,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 18.dp)
-                )
+                Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                    Text(
+                        text = "CURATED COLLECTIONS",
+                        style = NotaraMono.eyebrow,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = strings.playlists,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -293,11 +419,11 @@ fun HomeScreen(
                     items(playlists, key = { it.id }) { pl ->
                         val count = playlistTrackMap[pl.id]?.size ?: 0
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(20.dp),
+                            color = ext.glassSurface,
                             modifier = Modifier
-                                .width(126.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                                .width(128.dp)
+                                .border(1.dp, ext.hairlineBorder, RoundedCornerShape(20.dp))
                                 .clickable { onPlaylistClick(pl) }
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
@@ -305,24 +431,24 @@ fun HomeScreen(
                                     customCoverPath = pl.customCoverPath,
                                     albumArtUri = null,
                                     seedKey = "pl_${pl.id}_${pl.name}",
-                                    sizeDp = 106,
+                                    sizeDp = 108,
                                     cornerDp = 14,
                                     isPlaylist = true
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(pl.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(strings.songsCount(count), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(strings.songsCount(count), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                     item {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(20.dp),
+                            color = ext.glassSurface.copy(alpha = 0.55f),
                             modifier = Modifier
-                                .width(114.dp)
-                                .height(166.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+                                .width(116.dp)
+                                .height(168.dp)
+                                .border(1.dp, ext.accentBorder, RoundedCornerShape(20.dp))
                                 .clickable(onClick = onCreatePlaylistClick)
                         ) {
                             Column(
@@ -330,8 +456,16 @@ fun HomeScreen(
                                 verticalArrangement = Arrangement.Center,
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
-                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                                }
+                                Spacer(Modifier.height(8.dp))
                                 Text(strings.createBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             }
                         }
@@ -350,18 +484,27 @@ private fun HomeQuickTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ext = LocalNotaraColors.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        color = ext.glassSurface,
         modifier = modifier
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            .border(1.dp, ext.hairlineBorder, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp)) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(6.dp))
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.height(8.dp))
             Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(subtitle, style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 }

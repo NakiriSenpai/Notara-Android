@@ -27,6 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -36,27 +38,41 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.notara.player.ui.formatTimeMs
+import com.notara.player.ui.theme.LocalNotaraColors
+import com.notara.player.ui.theme.NotaraMono
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Logo Notara: Batang waveform yang membentuk siluet tegas huruf "N" + titik pin di kanan atas.
+ * Logo Notara selaras website: Lencana kaca gelap berbingkai amber tipis + batang waveform
+ * membentuk huruf "N" bergradasi Liquid Amber + titik pin bercahaya di kanan atas.
  */
 @Composable
 fun NotaraBrandIcon(
     size: Dp = 36.dp,
     modifier: Modifier = Modifier
 ) {
-    val bg = MaterialTheme.colorScheme.primary
-    val fg = MaterialTheme.colorScheme.onPrimary
+    val ext = LocalNotaraColors.current
+    val primary = MaterialTheme.colorScheme.primary
+    val badgeBg = if (ext.isDark) Color(0xFF111014) else MaterialTheme.colorScheme.primaryContainer
+    val borderCol = primary.copy(alpha = if (ext.isDark) 0.45f else 0.55f)
+    val barBrush = Brush.verticalGradient(listOf(ext.accentBright, primary))
+    val pinDotColor = if (ext.isDark) Color(0xFFFFF6E5) else primary
+
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
+        val radius = CornerRadius(w * 0.28f, w * 0.28f)
         drawRoundRect(
-            color = bg,
-            cornerRadius = CornerRadius(w * 0.28f, w * 0.28f)
+            color = badgeBg,
+            cornerRadius = radius
+        )
+        drawRoundRect(
+            color = borderCol,
+            cornerRadius = radius,
+            style = Stroke(width = (w * 0.036f).coerceAtLeast(1.2.dp.toPx()))
         )
 
         // (topFrac, bottomFrac) membentuk huruf N secara tegas!
@@ -68,7 +84,7 @@ fun NotaraBrandIcon(
             0.55f to 0.78f, // Diagonal 4
             0.34f to 0.78f  // Pilar kanan N
         )
-        val barW = w * 0.088f
+        val barW = w * 0.084f
         val gap = w * 0.044f
         val totalW = bars.size * barW + (bars.size - 1) * gap
         val startX = (w - totalW) / 2f
@@ -78,15 +94,17 @@ fun NotaraBrandIcon(
             val topY = h * topF
             val barH = h * (botF - topF)
             drawRoundRect(
-                color = fg,
+                brush = barBrush,
                 topLeft = Offset(x, topY),
                 size = Size(barW, barH),
                 cornerRadius = CornerRadius(barW / 2f, barW / 2f)
             )
         }
-        // Titik pin di atas pilar kanan N
+        // Titik pin bercahaya di atas pilar kanan N
         val pinX = startX + 5 * (barW + gap) + barW / 2f
-        drawCircle(color = fg, radius = w * 0.068f, center = Offset(pinX, h * 0.21f))
+        val pinCenter = Offset(pinX, h * 0.21f)
+        drawCircle(color = primary.copy(alpha = 0.35f), radius = w * 0.105f, center = pinCenter)
+        drawCircle(color = pinDotColor, radius = w * 0.062f, center = pinCenter)
     }
 }
 
@@ -276,8 +294,8 @@ fun MiniWaveformProgressBar(
         Spacer(Modifier.height(6.dp))
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatTimeMs(displayPos), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(formatTimeMs(durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(formatTimeMs(displayPos), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text(formatTimeMs(durationMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

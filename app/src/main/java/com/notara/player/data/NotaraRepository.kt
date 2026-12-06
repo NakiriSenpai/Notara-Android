@@ -14,10 +14,68 @@ import com.notara.player.data.db.TrackWaveformEntity
 import com.notara.player.data.model.LocalTrack
 import kotlinx.coroutines.flow.Flow
 
+sealed interface LibrarySyncResult {
+    data class Unchanged(val mediaStoreVersion: String) : LibrarySyncResult
+    data class Updated(
+        val tracks: List<LocalTrack>,
+        val addedCount: Int,
+        val removedCount: Int,
+        val mediaStoreVersion: String
+    ) : LibrarySyncResult
+}
+
 class NotaraRepository(
     private val scanner: LocalAudioScanner,
     private val dao: NotaraDao
 ) {
+    fun currentMediaStoreVersion(): String = scanner.getMediaStoreVersion()
+
+    /**
+     * Auto-sync ultra ringan:
+     * 1. Cek versi MediaStore (<1ms pada Android 10+). Jika identik & cache terisi, langsung berhenti.
+     * 2. Jika versi berubah (mis. foto baru diambil), cek peta (ID -> Size) audio saja (~5-12ms).
+     *    Jika audio tidak berubah, 0 tulis DB dan 0 recompose UI!
+     * 3. Hanya scan penuh + perbarui cache jika benar-benar ada file audio baru/berubah/terhapus.
+     */
+    suspend fun syncLocalTracksIfChanged(
+        cachedTracks: List<LocalTrack>,
+        savedVersion: String?,
+        forceFingerprintCheck: Boolean = false
+    ): LibrarySyncResult {
+        val currentVersion = scanner.getMediaStoreVersion()
+
+        if (!forceFingerprintCheck &&
+            cachedTracks.isNotEmpty() &&
+            savedVersion != null &&
+            currentVersion != "legacy" &&
+            currentVersion != "unknown" &&
+            savedVersion == currentVersion
+        ) {
+            return LibrarySyncResult.Unchanged(currentVersion)
+        }
+
+        if (cachedTracks.isNotEmpty()) {
+            val currentMap = scanner.readAudioIdSizeMap()
+            val cachedMap = cachedTracks.associate { it.mediaStoreId to it.sizeBytes }
+            if (currentMap == cachedMap) {
+                return LibrarySyncResult.Unchanged(currentVersion)
+            }
+        }
+
+        val fresh = scanAndCacheLocalTracks()
+        val oldIds = cachedTracks.mapTo(HashSet(cachedTracks.size)) { it.mediaStoreId }
+        val newIds = fresh.mapTo(HashSet(fresh.size)) { it.mediaStoreId }
+        val addedCount = newIds.count { it !in oldIds }
+        val removedCount = oldIds.count { it !in newIds }
+
+        return LibrarySyncResult.Updated(
+            tracks = fresh,
+            addedCount = addedCount,
+            removedCount = removedCount,
+            mediaStoreVersion = currentVersion
+        )
+    }
+
     suspend fun loadCachedTracks(): List<LocalTrack> {
         return dao.getCachedTracks().map { e ->
             LocalTrack(

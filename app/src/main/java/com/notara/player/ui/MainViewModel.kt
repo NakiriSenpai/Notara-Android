@@ -2,7 +2,12 @@ package com.notara.player.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -13,9 +18,11 @@ import androidx.media3.session.SessionToken
 import com.notara.player.NotaraApp
 import com.notara.player.data.BackupExporter
 import com.notara.player.data.Id3TagWriter
-import com.notara.player.data.TagWriteResult
 import com.notara.player.data.LibraryFilterConfig
 import com.notara.player.data.LibraryFilterPreferences
+import com.notara.player.data.LibrarySyncResult
+import com.notara.player.data.PlaybackPreferences
+import com.notara.player.data.TagWriteResult
 import com.notara.player.data.TrackSortMode
 import com.notara.player.data.TranscriptParser
 import com.notara.player.data.db.PlaylistEntity
@@ -32,6 +39,7 @@ import com.notara.player.ui.theme.AppThemePreset
 import com.notara.player.ui.theme.ThemePreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,6 +53,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class DuplicatePlaylistAlert(
     val trackTitle: String,
@@ -70,6 +79,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var controller: MediaController? = null
     private var hasInitializedLibrary = false
+    private val isSyncInProgress = AtomicBoolean(false)
+    private var lastAutoSyncCheckMs = 0L
+    private var observerDebounceJob: Job? = null
+    private var mediaStoreObserver: ContentObserver? = null
+    private var sleepTimerJob: Job? = null
+    private var lastSavedPosTickMs = 0L
+
+    private val savedPlayback = PlaybackPreferences.loadPlaybackState(application)
+    private var pendingResumeTrackHash: String? = savedPlayback.lastTrackHash
+    private var pendingResumePositionMs: Long = savedPlayback.lastPositionMs
 
     private val _themePreset = MutableStateFlow(ThemePreferences.loadTheme(application))
     val themePreset: StateFlow<AppThemePreset> = _themePreset.asStateFlow()
@@ -85,6 +104,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
+    private val _isBackgroundSyncing = MutableStateFlow(false)
+    val isBackgroundSyncing: StateFlow<Boolean> = _isBackgroundSyncing.asStateFlow()
 
     private val _selectedFolder = MutableStateFlow("ALL_FOLDER")
     val selectedFolder: StateFlow<String> = _selectedFolder.asStateFlow()
@@ -188,16 +210,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
-    private val _shuffleEnabled = MutableStateFlow(false)
+    private val _shuffleEnabled = MutableStateFlow(savedPlayback.shuffleEnabled)
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
-    private val _repeatMode = MutableStateFlow(NotaraRepeatMode.OFF)
+    private val _repeatMode = MutableStateFlow(savedPlayback.repeatMode)
     val repeatMode: StateFlow<NotaraRepeatMode> = _repeatMode.asStateFlow()
 
     private val _abLoop = MutableStateFlow(AbLoopState())
     val abLoop: StateFlow<AbLoopState> = _abLoop.asStateFlow()
 
-    private val _currentPositionMs = MutableStateFlow(0L)
+    private val _sleepTimerRemainingMs = MutableStateFlow<Long?>(null)
+    val sleepTimerRemainingMs: StateFlow<Long?> = _sleepTimerRemainingMs.asStateFlow()
+
+    private val _currentPositionMs = MutableStateFlow(savedPlayback.lastPositionMs)
     val currentPositionMs: StateFlow<Long> = _currentPositionMs.asStateFlow()
 
     private val _durationMs = MutableStateFlow(0L)
@@ -209,7 +234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedMarker = MutableStateFlow<TrackMarkerEntity?>(null)
     val selectedMarker: StateFlow<TrackMarkerEntity?> = _selectedMarker.asStateFlow()
 
-    private val _effectsState = MutableStateFlow(AudioEffectsState())
+    private val _effectsState = MutableStateFlow(PlaybackPreferences.loadAudioEffects(application))
     val effectsState: StateFlow<AudioEffectsState> = _effectsState.asStateFlow()
 
     private val _statusMessage = MutableStateFlow<String?>(null)
@@ -233,6 +258,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         connectMediaController()
         startPositionTicker()
+        registerMediaStoreObserver()
+    }
+
+    private fun registerMediaStoreObserver() {
+        runCatching {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    if (!hasInitializedLibrary) return
+                    observerDebounceJob?.cancel()
+                    observerDebounceJob = viewModelScope.launch {
+                        delay(1500L)
+                        syncLibrarySilently(forceCheck = true)
+                    }
+                }
+            }
+            app.contentResolver.registerContentObserver(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                true,
+                observer
+            )
+            mediaStoreObserver = observer
+        }
     }
 
     fun selectTheme(preset: AppThemePreset) {
@@ -281,6 +328,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 mc.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isPlaying.value = isPlaying
+                        if (!isPlaying) {
+                            PlaybackPreferences.saveLastPosition(app, _currentPositionMs.value)
+                        }
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -292,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _selectedMarker.value = null
                             _abLoop.value = AbLoopState()
                             loadWaveformForTrack(matched)
+                            PlaybackPreferences.saveLastTrack(app, matched.trackHash, 0L)
                             viewModelScope.launch { repository.recordPlay(matched.trackHash) }
                         }
                     }
@@ -317,6 +368,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         mc.seekTo(loop.startMs!!)
                         _currentPositionMs.value = loop.startMs
                     }
+
+                    // Simpan posisi terakhir setiap ~5 detik agar hemat I/O
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    if (nowElapsed - lastSavedPosTickMs >= 5000L) {
+                        lastSavedPosTickMs = nowElapsed
+                        PlaybackPreferences.saveLastPosition(app, pos)
+                    }
                 }
                 delay(180L)
             }
@@ -330,19 +388,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cached = repository.loadCachedTracks()
             if (cached.isNotEmpty()) {
                 _rawTracks.value = cached
+                restoreLastPlayedTrackIfIdle(cached)
+                // Jalankan pengecekan file baru/terhapus secara diam-diam di background tanpa spinner!
+                syncLibrarySilently(forceCheck = false)
             } else {
                 _isScanning.value = true
-                _rawTracks.value = repository.scanAndCacheLocalTracks()
+                val scanned = repository.scanAndCacheLocalTracks()
+                _rawTracks.value = scanned
+                PlaybackPreferences.saveMediaStoreVersion(app, repository.currentMediaStoreVersion())
+                restoreLastPlayedTrackIfIdle(scanned)
                 _isScanning.value = false
             }
         }
     }
 
+    /**
+     * Dipanggil otomatis setiap kali user membuka / kembali ke aplikasi (ON_START).
+     * Dibatasi cooldown 4 detik & memakai MediaStore version + lightweight ID/size diff
+     * sehingga 0 lag / 0 frame drop saat tidak ada file musik baru.
+     */
+    fun checkLibraryOnForeground() {
+        if (!hasInitializedLibrary) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAutoSyncCheckMs < 4000L) return
+        viewModelScope.launch(Dispatchers.IO) {
+            syncLibrarySilently(forceCheck = false)
+        }
+    }
+
+    private suspend fun syncLibrarySilently(forceCheck: Boolean) {
+        if (!isSyncInProgress.compareAndSet(false, true)) return
+        lastAutoSyncCheckMs = SystemClock.elapsedRealtime()
+        _isBackgroundSyncing.value = true
+        try {
+            val currentTracks = _rawTracks.value
+            val savedVer = PlaybackPreferences.loadMediaStoreVersion(app)
+            when (val res = repository.syncLocalTracksIfChanged(currentTracks, savedVer, forceFingerprintCheck = forceCheck)) {
+                is LibrarySyncResult.Unchanged -> {
+                    if (savedVer != res.mediaStoreVersion) {
+                        PlaybackPreferences.saveMediaStoreVersion(app, res.mediaStoreVersion)
+                    }
+                }
+                is LibrarySyncResult.Updated -> {
+                    _rawTracks.value = res.tracks
+                    PlaybackPreferences.saveMediaStoreVersion(app, res.mediaStoreVersion)
+                    restoreLastPlayedTrackIfIdle(res.tracks)
+                    when {
+                        res.addedCount > 0 && res.removedCount > 0 ->
+                            _statusMessage.value = "+${res.addedCount} baru, -${res.removedCount} dihapus"
+                        res.addedCount > 0 ->
+                            _statusMessage.value = "+${res.addedCount} lagu baru disinkronkan"
+                        res.removedCount > 0 ->
+                            _statusMessage.value = "${res.removedCount} file dihapus disinkronkan"
+                    }
+                }
+            }
+        } finally {
+            _isBackgroundSyncing.value = false
+            isSyncInProgress.set(false)
+        }
+    }
+
+    private fun restoreLastPlayedTrackIfIdle(tracks: List<LocalTrack>) {
+        if (_currentTrack.value != null) return
+        val hash = pendingResumeTrackHash ?: return
+        val matched = tracks.firstOrNull { it.trackHash == hash } ?: return
+        _currentTrack.value = matched
+        _durationMs.value = matched.durationMs
+        _currentPositionMs.value = pendingResumePositionMs.coerceIn(0L, matched.durationMs.coerceAtLeast(1L))
+        loadWaveformForTrack(matched)
+    }
+
     fun rescanLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
-            _isScanning.value = true
-            _rawTracks.value = repository.scanAndCacheLocalTracks()
-            _isScanning.value = false
+            if (!isSyncInProgress.compareAndSet(false, true)) return@launch
+            try {
+                if (_rawTracks.value.isEmpty()) _isScanning.value = true
+                _isBackgroundSyncing.value = true
+                val scanned = repository.scanAndCacheLocalTracks()
+                _rawTracks.value = scanned
+                PlaybackPreferences.saveMediaStoreVersion(app, repository.currentMediaStoreVersion())
+                _statusMessage.value = "${scanned.size} audio lokal disinkronkan"
+            } finally {
+                _isScanning.value = false
+                _isBackgroundSyncing.value = false
+                isSyncInProgress.set(false)
+            }
         }
     }
 
@@ -354,41 +485,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery.value = query
     }
 
-    fun playTrack(track: LocalTrack, queue: List<LocalTrack> = filteredTracks.value) {
+    fun playTrack(track: LocalTrack, queue: List<LocalTrack> = filteredTracks.value, startPositionMs: Long = 0L) {
         val activeQueue = if (queue.any { it.trackHash == track.trackHash }) queue else listOf(track)
         val startIndex = activeQueue.indexOfFirst { it.trackHash == track.trackHash }.coerceAtLeast(0)
+        val safeStartPos = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(1L))
+
+        pendingResumeTrackHash = null
+        pendingResumePositionMs = 0L
 
         _currentQueue.value = activeQueue
         _currentTrack.value = track
         _durationMs.value = track.durationMs
-        _currentPositionMs.value = 0L
+        _currentPositionMs.value = safeStartPos
         _selectedMarker.value = null
         _abLoop.value = AbLoopState()
         loadWaveformForTrack(track)
+        PlaybackPreferences.saveLastTrack(app, track.trackHash, safeStartPos)
         viewModelScope.launch { repository.recordPlay(track.trackHash) }
 
         val mc = controller ?: return
-        val mediaItems = activeQueue.map { item ->
-            MediaItem.Builder()
-                .setMediaId(item.trackHash)
-                .setUri(item.contentUri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(item.title)
-                        .setArtist(item.artist)
-                        .setAlbumTitle(item.album)
-                        .setArtworkUri(item.albumArtUri)
-                        .build()
-                )
-                .build()
-        }
+        val mediaItems = activeQueue.map { toMediaItem(it) }
+        mc.volume = 1f
         mc.repeatMode = toPlayerRepeatMode(_repeatMode.value)
         mc.shuffleModeEnabled = _shuffleEnabled.value
-        mc.setMediaItems(mediaItems, startIndex, 0L)
+        mc.setMediaItems(mediaItems, startIndex, safeStartPos)
         mc.prepare()
         mc.play()
         NotaraPlaybackService.updateAudioEffects(_effectsState.value)
     }
+
+    private fun toMediaItem(item: LocalTrack): MediaItem = MediaItem.Builder()
+        .setMediaId(item.trackHash)
+        .setUri(item.contentUri)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(item.title)
+                .setArtist(item.artist)
+                .setAlbumTitle(item.album)
+                .setArtworkUri(item.albumArtUri)
+                .build()
+        )
+        .build()
+
+    fun playNextInQueue(track: LocalTrack) {
+        val mc = controller
+        val currentQ = _currentQueue.value
+        if (mc == null || mc.mediaItemCount == 0 || currentQ.isEmpty()) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, currentQ.size)
+        val updatedQueue = currentQ.toMutableList().apply { add(insertIndex, track) }
+        _currentQueue.value = updatedQueue
+        mc.addMediaItem(insertIndex, toMediaItem(track))
+        _statusMessage.value = "Putar berikutnya: ${track.title}"
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _sleepTimerRemainingMs.value = null
+            controller?.volume = 1f
+            _statusMessage.value = "Sleep Timer dimatikan"
+            return
+        }
+        val totalMs = minutes * 60_000L
+        _sleepTimerRemainingMs.value = totalMs
+        _statusMessage.value = "Sleep Timer: $minutes menit"
+        sleepTimerJob = viewModelScope.launch {
+            val endElapsed = SystemClock.elapsedRealtime() + totalMs
+            while (true) {
+                val remaining = (endElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                _sleepTimerRemainingMs.value = remaining
+                if (remaining in 1L..5000L) {
+                    val fadeVol = (remaining.toFloat() / 5000f).coerceIn(0.05f, 1f)
+                    controller?.volume = fadeVol
+                }
+                if (remaining <= 0L) {
+                    controller?.pause()
+                    controller?.volume = 1f
+                    _sleepTimerRemainingMs.value = null
+                    _statusMessage.value = "Sleep Timer selesai — audio dijeda"
+                    break
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    fun cancelSleepTimer() = setSleepTimerMinutes(0)
 
     fun jumpToQueueIndex(index: Int) {
         val mc = controller ?: return
@@ -401,6 +586,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleShuffle() {
         val next = !_shuffleEnabled.value
         _shuffleEnabled.value = next
+        PlaybackPreferences.saveShuffle(app, next)
         controller?.shuffleModeEnabled = next
     }
 
@@ -420,6 +606,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             NotaraRepeatMode.ONE -> NotaraRepeatMode.OFF
         }
         _repeatMode.value = next
+        PlaybackPreferences.saveRepeatMode(app, next)
         controller?.repeatMode = toPlayerRepeatMode(next)
         _statusMessage.value = when (next) {
             NotaraRepeatMode.ALL -> "Repeat Playlist"
@@ -502,6 +689,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePlayPause() {
         val mc = controller ?: return
+        if (mc.mediaItemCount == 0) {
+            val restored = _currentTrack.value
+            if (restored != null) {
+                playTrack(restored, visibleTracks.value.ifEmpty { listOf(restored) }, startPositionMs = _currentPositionMs.value)
+            }
+            return
+        }
         if (mc.isPlaying) mc.pause() else mc.play()
     }
 
@@ -687,6 +881,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateEffects(transform: (AudioEffectsState) -> AudioEffectsState) {
         val updated = transform(_effectsState.value)
         _effectsState.value = updated
+        PlaybackPreferences.saveAudioEffects(app, updated)
         NotaraPlaybackService.updateAudioEffects(updated)
     }
 
@@ -713,6 +908,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        sleepTimerJob?.cancel()
+        observerDebounceJob?.cancel()
+        mediaStoreObserver?.let { obs ->
+            runCatching { app.contentResolver.unregisterContentObserver(obs) }
+        }
+        mediaStoreObserver = null
+        PlaybackPreferences.saveLastPosition(app, _currentPositionMs.value)
         controller?.release()
         controller = null
         super.onCleared()

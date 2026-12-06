@@ -16,16 +16,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +55,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
@@ -62,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,12 +80,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
 import com.notara.player.data.db.PlaylistEntity
@@ -96,6 +107,7 @@ import com.notara.player.ui.screens.HomeScreen
 import com.notara.player.ui.screens.PlayerScreen
 import com.notara.player.ui.screens.PlaylistsScreen
 import com.notara.player.ui.screens.SearchLibraryScreen
+import com.notara.player.ui.theme.LocalNotaraColors
 import com.notara.player.ui.theme.NotaraTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -157,6 +169,18 @@ private fun NotaraRoot(viewModel: MainViewModel) {
         }
     }
 
+    // Auto-sync ringan setiap kali user kembali membuka aplikasi (ON_START) tanpa bikin lag
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, hasAudioPermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && hasAudioPermission) {
+                viewModel.checkLibraryOnForeground()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val themePreset by viewModel.themePreset.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
     val strings = remember(language) { stringsFor(language) }
@@ -172,6 +196,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     val favoriteHashes by viewModel.favoriteHashes.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val isBackgroundSyncing by viewModel.isBackgroundSyncing.collectAsStateWithLifecycle()
+    val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
     val customCovers by viewModel.customCovers.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistTrackMap by viewModel.playlistTrackMap.collectAsStateWithLifecycle()
@@ -200,7 +226,15 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     var pendingPhotoTarget by remember { mutableStateOf<PhotoPickTarget?>(null) }
     var editingMetadataTrack by remember { mutableStateOf<LocalTrack?>(null) }
     var pendingMetaWrite by remember { mutableStateOf<Triple<LocalTrack, String, String>?>(null) }
-    var dynamicSeed by remember { mutableStateOf(Color(0xFFE8A864)) }
+    var dynamicSeed by remember { mutableStateOf(Color(0xFFF5A64B)) }
+
+    // Hoisted Scroll States agar posisi scroll Folder, Playlist, dan Home TIDAK PERNAH reset saat Back/pindah tab!
+    val homeListState = rememberLazyListState()
+    val folderChipScrollState = rememberScrollState()
+    val playlistsGridState = rememberLazyGridState()
+    val fallbackPlaylistDetailState = rememberLazyListState()
+    val libraryScrollStates = remember { mutableMapOf<String, LazyListState>() }
+    val playlistDetailScrollStates = remember { mutableMapOf<Long, LazyListState>() }
 
     // Sistem Back HP berurutan: Sheet -> Player -> Playlist Detail -> Search/Playlist Tab -> Home -> Exit
     val anySheetOpen = showEffectsSheet || showSettingsSheet || showThemePicker || showLanguagePicker
@@ -336,132 +370,76 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                         Button(onClick = { permissionLauncher.launch(arrayOf(audioPermission)) }) { Text(strings.allowAudioBtn) }
                     }
                 } else {
-                    AnimatedContent(
-                        targetState = showPlayerScreen && currentTrack != null,
-                        transitionSpec = {
-                            if (targetState) (slideInVertically(tween(220)) { it / 8 } + fadeIn(tween(180))) togetherWith fadeOut(tween(120))
-                            else fadeIn(tween(180)) togetherWith (slideOutVertically(tween(200)) { it / 8 } + fadeOut(tween(150)))
-                        },
-                        label = "root_nav"
-                    ) { inPlayer ->
-                        if (inPlayer && currentTrack != null) {
-                            val activeTrack = currentTrack!!
-                            PlayerScreen(
-                                track = activeTrack,
-                                customCoverPath = customCovers[activeTrack.trackHash],
-                                customCovers = customCovers,
-                                isFavorite = activeTrack.trackHash in favoriteHashes,
-                                queue = currentQueue,
-                                playlists = playlists,
-                                isPlaying = isPlaying,
-                                shuffleEnabled = shuffleEnabled,
-                                repeatMode = repeatMode,
-                                abLoop = abLoop,
-                                positionMsFlow = viewModel.currentPositionMs,
-                                durationMs = durationMs,
-                                waveformBars = waveformBars,
-                                markers = markers,
-                                selectedMarker = selectedMarker,
-                                transcriptLines = transcriptLines,
-                                effectsState = effectsState,
-                                onBack = { showPlayerScreen = false },
-                                onToggleFavorite = { viewModel.toggleFavoriteTrack(activeTrack.trackHash) },
-                                onTogglePlayPause = viewModel::togglePlayPause,
-                                onToggleShuffle = viewModel::toggleShuffle,
-                                onCycleRepeatMode = viewModel::cycleRepeatMode,
-                                onSeekDelta = viewModel::seekByDelta,
-                                onEditTrackMetadata = { editingMetadataTrack = activeTrack },
-                                onCycleAbLoop = viewModel::cycleAbLoop,
-                                onJumpQueueIndex = viewModel::jumpToQueueIndex,
-                                onSeek = viewModel::seekTo,
-                                onSkipNext = viewModel::skipNext,
-                                onSkipPrevious = viewModel::skipPrevious,
-                                onMarkerTap = viewModel::jumpToMarker,
-                                onClearSelectedMarker = viewModel::clearSelectedMarker,
-                                onAddMarker = viewModel::addMarker,
-                                onUpdateMarker = viewModel::updateMarker,
-                                onDeleteMarker = viewModel::deleteMarker,
-                                onOpenEffects = { showEffectsSheet = true },
-                                onPickTrackCover = {
-                                    pendingPhotoTarget = PhotoPickTarget.TrackCover(activeTrack.trackHash)
-                                    photoPickerLauncher.launch("image/*")
-                                },
-                                onAddTrackToPlaylist = { pl -> viewModel.addTrackToPlaylist(pl, activeTrack) },
-                                onSaveTranscriptRaw = viewModel::saveTranscriptText,
-                                onSyncTranscriptLine = viewModel::syncTranscriptLineToCurrentTime,
-                                onImportTranscriptFile = { importTranscriptLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
-                                onExportTranscriptLrc = {
-                                    val safe = activeTrack.title.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                                    exportTranscriptLauncher.launch("${safe}.lrc")
-                                },
-                                onExportMarkersJson = {
-                                    val safe = activeTrack.title.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                                    exportMarkersLauncher.launch("${safe}_markers.json")
-                                },
-                                onImportMarkersJson = { importMarkersLauncher.launch(arrayOf("application/json", "text/*")) }
-                            )
-                        } else {
-                            // Main Shell: Home | Search | Playlists + Floating Wavy Pill Mini-Player
-                            Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        when (bottomTab) {
-                                            0 -> {
-                                                val heroTrack = currentTrack ?: recentlyPlayed.firstOrNull() ?: allVisibleTracks.firstOrNull()
-                                                HomeScreen(
-                                                    heroTrack = heroTrack,
-                                                    waveformBars = waveformBars,
-                                                    isPlaying = isPlaying,
-                                                    isHeroCurrentlyPlaying = heroTrack != null && heroTrack.trackHash == currentTrack?.trackHash,
-                                                    positionMsFlow = viewModel.currentPositionMs,
-                                                    durationMs = durationMs,
-                                                    favoriteCount = favoriteHashes.size,
-                                                    totalTrackCount = allVisibleTracks.size,
-                                                    recentlyPlayed = recentlyPlayed,
-                                                    fallbackTracks = allVisibleTracks,
-                                                    playlists = playlists,
-                                                    playlistTrackMap = playlistTrackMap,
-                                                    customCovers = customCovers,
-                                                    onOpenSettings = { showSettingsSheet = true },
-                                                    onHeroCardClick = { t ->
-                                                        if (currentTrack?.trackHash != t.trackHash) viewModel.playTrack(t, allVisibleTracks)
+                    val ext = LocalNotaraColors.current
+                    // Arsitektur Overlay: Main Shell tetap hidup di bawah saat PlayerScreen dibuka,
+                    // sehingga posisi scroll folder/playlist 100+ lagu TIDAK PERNAH melompat ke atas!
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Main Shell: Home | Search | Playlists + Floating Wavy Pill Mini-Player
+                        Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    when (bottomTab) {
+                                        0 -> {
+                                            val heroTrack = currentTrack ?: recentlyPlayed.firstOrNull() ?: allVisibleTracks.firstOrNull()
+                                            HomeScreen(
+                                                heroTrack = heroTrack,
+                                                waveformBars = waveformBars,
+                                                isPlaying = isPlaying,
+                                                isHeroCurrentlyPlaying = heroTrack != null && heroTrack.trackHash == currentTrack?.trackHash,
+                                                positionMsFlow = viewModel.currentPositionMs,
+                                                durationMs = durationMs,
+                                                favoriteCount = favoriteHashes.size,
+                                                totalTrackCount = allVisibleTracks.size,
+                                                sleepTimerRemainingMs = sleepTimerRemainingMs,
+                                                recentlyPlayed = recentlyPlayed,
+                                                fallbackTracks = allVisibleTracks,
+                                                playlists = playlists,
+                                                playlistTrackMap = playlistTrackMap,
+                                                customCovers = customCovers,
+                                                listState = homeListState,
+                                                onOpenSettings = { showSettingsSheet = true },
+                                                onHeroCardClick = { t ->
+                                                    if (currentTrack?.trackHash != t.trackHash) viewModel.playTrack(t, allVisibleTracks)
+                                                    showPlayerScreen = true
+                                                },
+                                                onHeroPlayPause = { t ->
+                                                    if (currentTrack?.trackHash == t.trackHash) viewModel.togglePlayPause()
+                                                    else viewModel.playTrack(t, allVisibleTracks)
+                                                },
+                                                onHeroSeek = viewModel::seekTo,
+                                                onQuickShuffleAll = {
+                                                    if (allVisibleTracks.isNotEmpty()) {
+                                                        val shuffled = allVisibleTracks.shuffled()
+                                                        viewModel.playTrack(shuffled.first(), shuffled)
                                                         showPlayerScreen = true
-                                                    },
-                                                    onHeroPlayPause = { t ->
-                                                        if (currentTrack?.trackHash == t.trackHash) viewModel.togglePlayPause()
-                                                        else viewModel.playTrack(t, allVisibleTracks)
-                                                    },
-                                                    onHeroSeek = viewModel::seekTo,
-                                                    onQuickShuffleAll = {
-                                                        if (allVisibleTracks.isNotEmpty()) {
-                                                            val shuffled = allVisibleTracks.shuffled()
-                                                            viewModel.playTrack(shuffled.first(), shuffled)
-                                                            showPlayerScreen = true
-                                                        }
-                                                    },
-                                                    onQuickOpenFavorites = {
-                                                        if (!favoritesOnly) viewModel.toggleFavoritesOnly()
-                                                        bottomTab = 1
-                                                    },
-                                                    onQuickOpenLibrary = {
-                                                        if (favoritesOnly) viewModel.toggleFavoritesOnly()
-                                                        bottomTab = 1
-                                                    },
-                                                    onTrackClick = { t, q ->
-                                                        viewModel.playTrack(t, q)
-                                                        showPlayerScreen = true
-                                                    },
-                                                    onPlaylistClick = { pl ->
-                                                        openedPlaylistId = pl.id
-                                                        bottomTab = 2
-                                                    },
-                                                    onCreatePlaylistClick = {
-                                                        openedPlaylistId = null
-                                                        bottomTab = 2
                                                     }
-                                                )
-                                            }
-                                            1 -> SearchLibraryScreen(
+                                                },
+                                                onQuickOpenFavorites = {
+                                                    if (!favoritesOnly) viewModel.toggleFavoritesOnly()
+                                                    bottomTab = 1
+                                                },
+                                                onQuickOpenLibrary = {
+                                                    if (favoritesOnly) viewModel.toggleFavoritesOnly()
+                                                    bottomTab = 1
+                                                },
+                                                onTrackClick = { t, q ->
+                                                    viewModel.playTrack(t, q)
+                                                    showPlayerScreen = true
+                                                },
+                                                onPlaylistClick = { pl ->
+                                                    openedPlaylistId = pl.id
+                                                    bottomTab = 2
+                                                },
+                                                onCreatePlaylistClick = {
+                                                    openedPlaylistId = null
+                                                    bottomTab = 2
+                                                }
+                                            )
+                                        }
+                                        1 -> {
+                                            val libKey = "$selectedFolder|$favoritesOnly"
+                                            val activeLibListState = libraryScrollStates.getOrPut(libKey) { LazyListState() }
+                                            SearchLibraryScreen(
                                                 filteredTracks = filteredTracks,
                                                 folders = visibleFolders,
                                                 selectedFolder = selectedFolder,
@@ -474,6 +452,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                 playlists = playlists,
                                                 currentTrack = currentTrack,
                                                 isPlaying = isPlaying,
+                                                listState = activeLibListState,
+                                                folderChipScrollState = folderChipScrollState,
                                                 onSearchChange = viewModel::updateSearchQuery,
                                                 onFolderSelect = viewModel::selectFolder,
                                                 onToggleFavoritesOnly = viewModel::toggleFavoritesOnly,
@@ -483,6 +463,7 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                     viewModel.playTrack(t, q)
                                                     showPlayerScreen = true
                                                 },
+                                                onPlayNext = viewModel::playNextInQueue,
                                                 onEditTrackMetadata = { t -> editingMetadataTrack = t },
                                                 onPickTrackCover = { t ->
                                                     pendingPhotoTarget = PhotoPickTarget.TrackCover(t.trackHash)
@@ -491,7 +472,12 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                 onResetTrackCover = { t -> viewModel.resetTrackCustomCover(t.trackHash) },
                                                 onAddTrackToPlaylist = { pl, t -> viewModel.addTrackToPlaylist(pl, t) }
                                             )
-                                            else -> PlaylistsScreen(
+                                        }
+                                        else -> {
+                                            val activeDetailState = openedPlaylistId?.let { plId ->
+                                                playlistDetailScrollStates.getOrPut(plId) { LazyListState() }
+                                            } ?: fallbackPlaylistDetailState
+                                            PlaylistsScreen(
                                                 allTracks = allVisibleTracks,
                                                 playlists = playlists,
                                                 playlistTrackMap = playlistTrackMap,
@@ -499,6 +485,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                 customCovers = customCovers,
                                                 currentTrack = currentTrack,
                                                 isPlaying = isPlaying,
+                                                gridState = playlistsGridState,
+                                                detailListState = activeDetailState,
                                                 onOpenPlaylist = { openedPlaylistId = it },
                                                 onCreatePlaylist = { name -> viewModel.createPlaylist(name, null) },
                                                 onCreatePlaylistWithPhoto = { name ->
@@ -515,6 +503,7 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                     viewModel.playTrack(t, q)
                                                     showPlayerScreen = true
                                                 },
+                                                onPlayNext = viewModel::playNextInQueue,
                                                 onShufflePlaylist = { list ->
                                                     val shuffled = list.shuffled()
                                                     shuffled.firstOrNull()?.let {
@@ -526,64 +515,136 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                             )
                                         }
                                     }
-
-                                    // Bottom Navigation Bar: Home | Search | Playlists
-                                    NavigationBar(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
-                                        tonalElevation = 0.dp,
-                                        modifier = Modifier.navigationBarsPadding()
-                                    ) {
-                                        val itemColors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        NavigationBarItem(
-                                            selected = bottomTab == 0,
-                                            onClick = { bottomTab = 0 },
-                                            icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
-                                            label = { Text("Home") },
-                                            colors = itemColors
-                                        )
-                                        NavigationBarItem(
-                                            selected = bottomTab == 1,
-                                            onClick = { bottomTab = 1 },
-                                            icon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
-                                            label = { Text("Search") },
-                                            colors = itemColors
-                                        )
-                                        NavigationBarItem(
-                                            selected = bottomTab == 2,
-                                            onClick = { bottomTab = 2 },
-                                            icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Playlists") },
-                                            label = { Text(strings.playlists) },
-                                            colors = itemColors
-                                        )
-                                    }
                                 }
 
-                                // Floating Wavy Circular Pill Mini-Player tepat di atas Bottom Nav!
-                                if (currentTrack != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .navigationBarsPadding()
-                                            .padding(bottom = 86.dp, start = 14.dp, end = 14.dp)
-                                    ) {
-                                        WavyFloatingMiniPlayer(
-                                            track = currentTrack!!,
-                                            customCoverPath = customCovers[currentTrack!!.trackHash],
-                                            isPlaying = isPlaying,
-                                            positionMsFlow = viewModel.currentPositionMs,
-                                            durationMs = durationMs,
-                                            onOpenPlayer = { showPlayerScreen = true },
-                                            onPrev = viewModel::skipPrevious,
-                                            onPlayPause = viewModel::togglePlayPause,
-                                            onNext = viewModel::skipNext
-                                        )
-                                    }
+                                HorizontalDivider(thickness = 1.dp, color = ext.hairlineBorder)
+
+                                // Bottom Navigation Dock: Obsidian Glass
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                                    tonalElevation = 0.dp,
+                                    modifier = Modifier.navigationBarsPadding()
+                                ) {
+                                    val itemColors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    NavigationBarItem(
+                                        selected = bottomTab == 0,
+                                        onClick = { bottomTab = 0 },
+                                        icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
+                                        label = { Text("Home") },
+                                        colors = itemColors
+                                    )
+                                    NavigationBarItem(
+                                        selected = bottomTab == 1,
+                                        onClick = { bottomTab = 1 },
+                                        icon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
+                                        label = { Text("Search") },
+                                        colors = itemColors
+                                    )
+                                    NavigationBarItem(
+                                        selected = bottomTab == 2,
+                                        onClick = { bottomTab = 2 },
+                                        icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Playlists") },
+                                        label = { Text(strings.playlists) },
+                                        colors = itemColors
+                                    )
+                                }
+                            }
+
+                            // Floating Wavy Circular Pill Mini-Player tepat di atas Bottom Nav!
+                            if (currentTrack != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(bottom = 86.dp, start = 14.dp, end = 14.dp)
+                                ) {
+                                    WavyFloatingMiniPlayer(
+                                        track = currentTrack!!,
+                                        customCoverPath = customCovers[currentTrack!!.trackHash],
+                                        isPlaying = isPlaying,
+                                        positionMsFlow = viewModel.currentPositionMs,
+                                        durationMs = durationMs,
+                                        onOpenPlayer = { showPlayerScreen = true },
+                                        onPrev = viewModel::skipPrevious,
+                                        onPlayPause = viewModel::togglePlayPause,
+                                        onNext = viewModel::skipNext
+                                    )
+                                }
+                            }
+                        }
+
+                        // PlayerScreen overlay (slide up / fade) tanpa memusnahkan scroll state di bawahnya
+                        AnimatedVisibility(
+                            visible = showPlayerScreen && currentTrack != null,
+                            enter = slideInVertically(tween(240)) { it / 5 } + fadeIn(tween(180)),
+                            exit = slideOutVertically(tween(200)) { it / 5 } + fadeOut(tween(150))
+                        ) {
+                            val activeTrack = currentTrack
+                            if (activeTrack != null) {
+                                Surface(
+                                    modifier = Modifier.fillMaxSize(),
+                                    color = MaterialTheme.colorScheme.background
+                                ) {
+                                    PlayerScreen(
+                                    track = activeTrack,
+                                    customCoverPath = customCovers[activeTrack.trackHash],
+                                    customCovers = customCovers,
+                                    isFavorite = activeTrack.trackHash in favoriteHashes,
+                                    queue = currentQueue,
+                                    playlists = playlists,
+                                    isPlaying = isPlaying,
+                                    shuffleEnabled = shuffleEnabled,
+                                    repeatMode = repeatMode,
+                                    abLoop = abLoop,
+                                    positionMsFlow = viewModel.currentPositionMs,
+                                    durationMs = durationMs,
+                                    waveformBars = waveformBars,
+                                    markers = markers,
+                                    selectedMarker = selectedMarker,
+                                    transcriptLines = transcriptLines,
+                                    effectsState = effectsState,
+                                    onBack = { showPlayerScreen = false },
+                                    onToggleFavorite = { viewModel.toggleFavoriteTrack(activeTrack.trackHash) },
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onToggleShuffle = viewModel::toggleShuffle,
+                                    onCycleRepeatMode = viewModel::cycleRepeatMode,
+                                    onSeekDelta = viewModel::seekByDelta,
+                                    onEditTrackMetadata = { editingMetadataTrack = activeTrack },
+                                    onCycleAbLoop = viewModel::cycleAbLoop,
+                                    onJumpQueueIndex = viewModel::jumpToQueueIndex,
+                                    onSeek = viewModel::seekTo,
+                                    onSkipNext = viewModel::skipNext,
+                                    onSkipPrevious = viewModel::skipPrevious,
+                                    onMarkerTap = viewModel::jumpToMarker,
+                                    onClearSelectedMarker = viewModel::clearSelectedMarker,
+                                    onAddMarker = viewModel::addMarker,
+                                    onUpdateMarker = viewModel::updateMarker,
+                                    onDeleteMarker = viewModel::deleteMarker,
+                                    onOpenEffects = { showEffectsSheet = true },
+                                    onPickTrackCover = {
+                                        pendingPhotoTarget = PhotoPickTarget.TrackCover(activeTrack.trackHash)
+                                        photoPickerLauncher.launch("image/*")
+                                    },
+                                    onAddTrackToPlaylist = { pl -> viewModel.addTrackToPlaylist(pl, activeTrack) },
+                                    onSaveTranscriptRaw = viewModel::saveTranscriptText,
+                                    onSyncTranscriptLine = viewModel::syncTranscriptLineToCurrentTime,
+                                    onImportTranscriptFile = { importTranscriptLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
+                                    onExportTranscriptLrc = {
+                                        val safe = activeTrack.title.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                        exportTranscriptLauncher.launch("${safe}.lrc")
+                                    },
+                                        onExportMarkersJson = {
+                                            val safe = activeTrack.title.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                            exportMarkersLauncher.launch("${safe}_markers.json")
+                                        },
+                                        onImportMarkersJson = { importMarkersLauncher.launch(arrayOf("application/json", "text/*")) }
+                                    )
                                 }
                             }
                         }
@@ -596,6 +657,9 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                         language = language,
                         filterConfig = filterConfig,
                         allFolders = allAvailableFolders,
+                        sleepTimerRemainingMs = sleepTimerRemainingMs,
+                        isBackgroundSyncing = isBackgroundSyncing,
+                        onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                         onOpenThemePicker = { showThemePicker = true },
                         onOpenLanguagePicker = { showLanguagePicker = true },
                         onMinDurationSelect = viewModel::setMinDurationSec,
@@ -718,13 +782,41 @@ private fun WavyFloatingMiniPlayer(
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
+    val ext = LocalNotaraColors.current
     Surface(
         shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
+        shadowElevation = 12.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(32.dp))
+            .border(1.dp, ext.accentBorder, RoundedCornerShape(32.dp))
+            .pointerInput(onNext, onPrev) {
+                var dragX = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onDragEnd = {
+                        when {
+                            dragX < -75f -> onNext()
+                            dragX > 75f -> onPrev()
+                        }
+                        dragX = 0f
+                    },
+                    onHorizontalDrag = { _, dragAmount -> dragX += dragAmount }
+                )
+            }
+            .pointerInput(onOpenPlayer) {
+                var dragY = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { dragY = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        dragY += dragAmount
+                        if (dragY < -60f) {
+                            dragY = 0f
+                            onOpenPlayer()
+                        }
+                    }
+                )
+            }
             .clickable(onClick = onOpenPlayer)
     ) {
         Row(
@@ -771,31 +863,38 @@ private fun WavyFloatingMiniPlayer(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
-                    modifier = Modifier.size(34.dp).clickable(onClick = onPrev)
+                    color = ext.glassInset,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .border(1.dp, ext.hairlineBorder, CircleShape)
+                        .clickable(onClick = onPrev)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.SkipPrevious, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp).clickable(onClick = onPlayPause)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.primaryButtonBrush)
+                        .clickable(onClick = onPlayPause),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.45f),
-                    modifier = Modifier.size(34.dp).clickable(onClick = onNext)
+                    color = ext.glassInset,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .border(1.dp, ext.hairlineBorder, CircleShape)
+                        .clickable(onClick = onNext)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))

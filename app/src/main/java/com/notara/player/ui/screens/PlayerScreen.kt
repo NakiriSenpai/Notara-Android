@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,6 +88,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +106,8 @@ import com.notara.player.ui.components.WaveformSeekBar
 import com.notara.player.ui.components.parseHexColor
 import com.notara.player.ui.formatTimeMs
 import com.notara.player.ui.i18n.LocalNotaraStrings
+import com.notara.player.ui.theme.LocalNotaraColors
+import com.notara.player.ui.theme.NotaraMono
 import kotlinx.coroutines.flow.StateFlow
 
 private val pinColors = listOf("#E8A864", "#D99AA4", "#6B9E78", "#60A5FA", "#C084FC")
@@ -156,6 +160,7 @@ fun PlayerScreen(
     onImportMarkersJson: () -> Unit
 ) {
     val strings = LocalNotaraStrings.current
+    val ext = LocalNotaraColors.current
 
     var isLyricsMode by remember { mutableStateOf(false) }
     var forceShowCover by remember { mutableStateOf(false) }
@@ -176,15 +181,15 @@ fun PlayerScreen(
 
     val warmLampGradient = Brush.verticalGradient(
         colorStops = arrayOf(
-            0.00f to MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
-            0.34f to MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-            0.62f to MaterialTheme.colorScheme.background,
+            0.00f to MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.28f else 0.22f),
+            0.30f to MaterialTheme.colorScheme.secondary.copy(alpha = if (ext.isDark) 0.10f else 0.08f),
+            0.58f to MaterialTheme.colorScheme.background,
             1.00f to MaterialTheme.colorScheme.background
         )
     )
 
     val playButtonRadius by animateDpAsState(
-        targetValue = if (isPlaying) 20.dp else 32.dp,
+        targetValue = if (isPlaying) 18.dp else 28.dp,
         animationSpec = tween(200),
         label = "play_morph"
     )
@@ -204,6 +209,19 @@ fun PlayerScreen(
             containerColor = Color.Transparent,
             topBar = {
                 TopAppBar(
+                    modifier = Modifier.pointerInput(onBack) {
+                        var dragTotal = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { dragTotal = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                dragTotal += dragAmount
+                                if (dragTotal > 110f) {
+                                    dragTotal = 0f
+                                    onBack()
+                                }
+                            }
+                        )
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                     navigationIcon = {
                         IconButton(onClick = onBack) {
@@ -331,12 +349,14 @@ fun PlayerScreen(
                         else -> "A-B"
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (abLoop.startMs != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier.clickable(onClick = onCycleAbLoop)
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (abLoop.startMs != null) MaterialTheme.colorScheme.primary else ext.glassSurface,
+                        modifier = Modifier
+                            .border(1.dp, if (abLoop.startMs != null) MaterialTheme.colorScheme.primary else ext.hairlineBorder, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onCycleAbLoop)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
@@ -348,7 +368,7 @@ fun PlayerScreen(
                             )
                             Text(
                                 text = abLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = NotaraMono.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (abLoop.startMs != null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                             )
@@ -357,8 +377,9 @@ fun PlayerScreen(
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(ext.glassSurface)
+                            .border(1.dp, ext.hairlineBorder, RoundedCornerShape(999.dp))
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -366,33 +387,38 @@ fun PlayerScreen(
                             label = strings.notesTab,
                             selected = !isLyricsMode,
                             onClick = { isLyricsMode = false },
-                            modifier = Modifier.width(86.dp)
+                            modifier = Modifier.width(84.dp)
                         )
                         CozySegmentPill(
                             label = strings.lyricsTab,
                             selected = isLyricsMode,
                             onClick = { isLyricsMode = true },
-                            modifier = Modifier.width(86.dp)
+                            modifier = Modifier.width(84.dp)
                         )
                     }
 
+                    val fxActive = effectsState.volumePercent > 100 || effectsState.eqEnabled || effectsState.speed != 1.0f || effectsState.bassBoostStrength > 0
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier.clickable(onClick = onOpenEffects)
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (fxActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else ext.glassSurface,
+                        modifier = Modifier
+                            .border(1.dp, if (fxActive) ext.accentBorder else ext.hairlineBorder, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenEffects)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                             val badge = when {
+                                effectsState.volumePercent > 100 && effectsState.eqEnabled -> "${effectsState.volumePercent}%·EQ"
                                 effectsState.volumePercent > 100 -> "${effectsState.volumePercent}%"
+                                effectsState.eqEnabled -> "EQ"
                                 effectsState.speed != 1.0f -> "%.1fx".format(effectsState.speed)
                                 else -> strings.effectsBtn
                             }
-                            Text(badge, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            Text(badge, style = NotaraMono.labelSmall, color = if (fxActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -434,20 +460,20 @@ fun PlayerScreen(
                     IconButton(onClick = onSkipPrevious) {
                         Icon(Icons.Rounded.SkipPrevious, contentDescription = null, modifier = Modifier.size(30.dp))
                     }
-                    Surface(
-                        shape = RoundedCornerShape(playButtonRadius),
-                        color = MaterialTheme.colorScheme.primary,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.size(58.dp).clickable(onClick = onTogglePlayPause)
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(RoundedCornerShape(playButtonRadius))
+                            .background(ext.primaryButtonBrush)
+                            .clickable(onClick = onTogglePlayPause),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(34.dp)
+                        )
                     }
                     IconButton(onClick = onSkipNext) {
                         Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(30.dp))
@@ -572,10 +598,9 @@ fun PlayerScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = formatTimeMs(marker.timestampMs),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = NotaraMono.labelMedium,
                                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(46.dp)
+                                    modifier = Modifier.width(50.dp)
                                 )
                                 Text(
                                     text = marker.title,
@@ -599,30 +624,52 @@ fun PlayerScreen(
         }
     }
 
-    // Queue (Up Next) Sheet
+    // Queue (Up Next) Sheet — langsung scroll ke posisi lagu yang sedang diputar!
     if (showQueueSheet) {
-        ModalBottomSheet(onDismissRequest = { showQueueSheet = false }) {
+        val queueListState = rememberLazyListState()
+        val activeQueueIndex = remember(queue, track.trackHash) {
+            queue.indexOfFirst { it.trackHash == track.trackHash }
+        }
+        LaunchedEffect(showQueueSheet, activeQueueIndex) {
+            if (activeQueueIndex > 0) {
+                queueListState.scrollToItem((activeQueueIndex - 1).coerceAtLeast(0))
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showQueueSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
-                Text("Up Next (${queue.size})", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("UP NEXT · ${queue.size} TRACKS", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(2.dp))
+                Text("Antrean Putar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(360.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    state = queueListState,
+                    modifier = Modifier.fillMaxWidth().height(380.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     itemsIndexed(queue, key = { idx, item -> "${idx}_${item.trackHash}" }) { idx, item ->
                         val isCur = item.trackHash == track.trackHash
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isCur) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isCur) ext.glassSurface else Color.Transparent)
+                                .then(if (isCur) Modifier.border(1.dp, ext.accentBorder, RoundedCornerShape(14.dp)) else Modifier)
                                 .clickable {
                                     onJumpQueueIndex(idx)
                                     showQueueSheet = false
                                 }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Text(
+                                text = "%02d".format(idx + 1),
+                                style = NotaraMono.labelSmall,
+                                color = if (isCur) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.width(24.dp)
+                            )
                             CozyArtwork(
                                 customCoverPath = customCovers[item.trackHash],
                                 albumArtUri = item.albumArtUri,
@@ -641,7 +688,7 @@ fun PlayerScreen(
                                 )
                                 Text(item.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
-                            Text(formatTimeMs(item.durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(formatTimeMs(item.durationMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -765,8 +812,8 @@ private fun PlayerWaveformSection(
             onMarkerTap = onMarkerTap
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatTimeMs(positionMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(formatTimeMs(durationMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(formatTimeMs(positionMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text(formatTimeMs(durationMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
