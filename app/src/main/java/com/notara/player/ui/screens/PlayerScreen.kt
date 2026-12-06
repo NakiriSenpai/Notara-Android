@@ -31,10 +31,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -60,6 +64,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,10 +95,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.notara.player.data.LrcLibCandidate
+import com.notara.player.data.LrcLibClient
 import com.notara.player.data.db.PlaylistEntity
 import com.notara.player.data.db.TrackMarkerEntity
 import com.notara.player.data.db.TrackTranscriptEntity
@@ -131,6 +139,10 @@ fun PlayerScreen(
     markers: List<TrackMarkerEntity>,
     selectedMarker: TrackMarkerEntity?,
     transcriptLines: List<TrackTranscriptEntity>,
+    isFetchingLyrics: Boolean,
+    lyricsSearchResults: List<LrcLibCandidate>,
+    isSearchingLyrics: Boolean,
+    lyricsSearchError: String?,
     effectsState: AudioEffectsState,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -154,6 +166,11 @@ fun PlayerScreen(
     onAddTrackToPlaylist: (PlaylistEntity) -> Unit,
     onSaveTranscriptRaw: (String) -> Unit,
     onSyncTranscriptLine: (TrackTranscriptEntity) -> Unit,
+    onFetchOnlineLyrics: () -> Unit,
+    onSearchOnlineLyrics: (String) -> Unit,
+    onApplyOnlineLyrics: (LrcLibCandidate) -> Unit,
+    onClearLyricsSearch: () -> Unit,
+    onShiftLyricsOffset: (Long) -> Unit,
     onImportTranscriptFile: () -> Unit,
     onExportTranscriptLrc: () -> Unit,
     onExportMarkersJson: () -> Unit,
@@ -168,6 +185,7 @@ fun PlayerScreen(
     var showAddMarkerDialog by remember { mutableStateOf(false) }
     var editingMarker by remember { mutableStateOf<TrackMarkerEntity?>(null) }
     var showEditTranscriptDialog by remember { mutableStateOf(false) }
+    var showOnlineLyricsSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -310,10 +328,18 @@ fun PlayerScreen(
                             InlineLyricsStage(
                                 lines = transcriptLines,
                                 positionMsFlow = positionMsFlow,
+                                isFetchingLyrics = isFetchingLyrics,
                                 tapToSyncMode = tapToSyncMode,
                                 onToggleTapToSync = { tapToSyncMode = !tapToSyncMode },
                                 onSeek = onSeek,
                                 onSyncLine = onSyncTranscriptLine,
+                                onAutoFetchOnline = onFetchOnlineLyrics,
+                                onOpenOnlineSearch = {
+                                    val initialQ = LrcLibClient.buildCleanQuery(track).combinedQuery
+                                    showOnlineLyricsSheet = true
+                                    onSearchOnlineLyrics(initialQ)
+                                },
+                                onShiftOffset = onShiftLyricsOffset,
                                 onOpenEdit = { showEditTranscriptDialog = true },
                                 onImportFile = onImportTranscriptFile,
                                 onExportLrc = onExportTranscriptLrc
@@ -747,6 +773,25 @@ fun PlayerScreen(
         )
     }
 
+    if (showOnlineLyricsSheet) {
+        OnlineLyricsSearchSheet(
+            initialQuery = remember(track.trackHash) { LrcLibClient.buildCleanQuery(track).combinedQuery },
+            results = lyricsSearchResults,
+            isSearching = isSearchingLyrics,
+            errorMessage = lyricsSearchError,
+            onSearch = onSearchOnlineLyrics,
+            onSelectCandidate = { candidate ->
+                onApplyOnlineLyrics(candidate)
+                showOnlineLyricsSheet = false
+                onClearLyricsSearch()
+            },
+            onDismiss = {
+                showOnlineLyricsSheet = false
+                onClearLyricsSearch()
+            }
+        )
+    }
+
     if (showPlaylistPicker) {
         AlertDialog(
             onDismissRequest = { showPlaylistPicker = false },
@@ -910,17 +955,23 @@ private fun PinDescriptionOrCoverStage(
 private fun InlineLyricsStage(
     lines: List<TrackTranscriptEntity>,
     positionMsFlow: StateFlow<Long>,
+    isFetchingLyrics: Boolean,
     tapToSyncMode: Boolean,
     onToggleTapToSync: () -> Unit,
     onSeek: (Long) -> Unit,
     onSyncLine: (TrackTranscriptEntity) -> Unit,
+    onAutoFetchOnline: () -> Unit,
+    onOpenOnlineSearch: () -> Unit,
+    onShiftOffset: (Long) -> Unit,
     onOpenEdit: () -> Unit,
     onImportFile: () -> Unit,
     onExportLrc: () -> Unit
 ) {
     val strings = LocalNotaraStrings.current
+    val ext = LocalNotaraColors.current
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val hasSyncedLines = remember(lines) { lines.any { it.startMs != null } }
     val activeIndex = remember(positionMs, lines) { lines.indexOfLast { it.startMs != null && it.startMs <= positionMs } }
 
     LaunchedEffect(activeIndex, tapToSyncMode) {
@@ -931,61 +982,356 @@ private fun InlineLyricsStage(
 
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        modifier = Modifier.fillMaxSize().border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+        color = ext.glassSurface,
+        modifier = Modifier
+            .fillMaxSize()
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(ext.accentBorder, ext.hairlineBorder)),
+                RoundedCornerShape(24.dp)
+            )
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // Header bar ala studio LRCLIB
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = onOpenEdit, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text(strings.editBtn, style = MaterialTheme.typography.labelMedium) }
-                    TextButton(onClick = onImportFile, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text(strings.importLrcBtn, style = MaterialTheme.typography.labelMedium) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isFetchingLyrics) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.8.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text("LRCLIB...", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                    } else {
+                        Text(
+                            text = if (hasSyncedLines) "SYNCED · LRCLIB" else "LYRICS",
+                            style = NotaraMono.eyebrow,
+                            color = if (hasSyncedLines) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (hasSyncedLines && !tapToSyncMode) {
+                        Text(
+                            text = "-0.5s",
+                            style = NotaraMono.eyebrow,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(ext.glassInset)
+                                .border(1.dp, ext.hairlineBorder, RoundedCornerShape(999.dp))
+                                .clickable { onShiftOffset(-500L) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                        Text(
+                            text = "+0.5s",
+                            style = NotaraMono.eyebrow,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(ext.glassInset)
+                                .border(1.dp, ext.hairlineBorder, RoundedCornerShape(999.dp))
+                                .clickable { onShiftOffset(500L) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     if (tapToSyncMode && lines.isNotEmpty()) {
                         val nextLine = lines.firstOrNull { it.startMs == null } ?: lines.last()
-                        TextButton(onClick = { onSyncLine(nextLine) }) { Text(strings.stampTimeBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+                        Text(
+                            text = strings.stampTimeBtn,
+                            style = NotaraMono.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(ext.primaryButtonBrush)
+                                .clickable { onSyncLine(nextLine) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
-                    IconButton(onClick = onToggleTapToSync, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.Sync, null, tint = if (tapToSyncMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .border(1.dp, ext.accentBorder, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenOnlineSearch)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                            Text("Cari", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
-                    IconButton(onClick = onExportLrc, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.FileDownload, null, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onOpenEdit, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = onToggleTapToSync, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            Icons.Rounded.Sync,
+                            null,
+                            tint = if (tapToSyncMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    IconButton(onClick = onImportFile, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.FileUpload, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (lines.isNotEmpty()) {
+                        IconButton(onClick = onExportLrc, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.FileDownload, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
 
-            if (lines.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
-                    Text(strings.noLyricsHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            if (isFetchingLyrics && lines.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.4.dp, color = MaterialTheme.colorScheme.primary)
+                        Text("Mencari lirik sinkron di LRCLIB...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else if (lines.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = strings.noLyricsHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(ext.primaryButtonBrush)
+                                    .clickable(onClick = onAutoFetchOnline)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+                                    Text("Auto LRCLIB", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ext.glassInset,
+                                modifier = Modifier
+                                    .border(1.dp, ext.hairlineBorder, RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onOpenOnlineSearch)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                    Text("Cari Manual", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(lines, key = { _, item -> item.id }) { idx, line ->
                         val isActive = idx == activeIndex
-                        Text(
-                            text = line.text,
-                            style = if (isActive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Normal,
-                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                            textAlign = TextAlign.Center,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.13f) else Color.Transparent)
                                 .clickable {
                                     if (tapToSyncMode) onSyncLine(line)
                                     else if (line.startMs != null) onSeek(line.startMs)
                                 }
-                                .padding(vertical = 4.dp, horizontal = 6.dp)
-                        )
+                                .padding(vertical = 5.dp, horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = line.text,
+                                style = if (isActive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Normal,
+                                color = if (isActive) ext.accentBright else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OnlineLyricsSearchSheet(
+    initialQuery: String,
+    results: List<LrcLibCandidate>,
+    isSearching: Boolean,
+    errorMessage: String?,
+    onSearch: (String) -> Unit,
+    onSelectCandidate: (LrcLibCandidate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalNotaraColors.current
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column {
+                Text("LRCLIB · SYNCED LYRICS DATABASE", style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(2.dp))
+                Text("Cari Lirik Sinkron", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Ketik judul / artis (mis. back number Happy End)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(ext.primaryButtonBrush)
+                        .clickable { onSearch(query) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Cari", tint = MaterialTheme.colorScheme.onPrimary)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+            ) {
+                when {
+                    isSearching -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    errorMessage != null -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(errorMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        }
+                    }
+                    results.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Ketik judul lagu atau artis lalu tekan ikon cari.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(results, key = { "${it.id}_${it.trackName}_${it.durationSec}" }) { item ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ext.glassSurface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(
+                                            1.dp,
+                                            if (item.hasSyncedLyrics) ext.accentBorder else ext.hairlineBorder,
+                                            RoundedCornerShape(16.dp)
+                                        )
+                                        .clickable { onSelectCandidate(item) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.trackName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(item.artistName)
+                                                    if (item.albumName.isNotBlank()) append(" · ${item.albumName}")
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else ext.glassInset
+                                            ) {
+                                                Text(
+                                                    text = if (item.hasSyncedLyrics) "SYNCED" else "PLAIN",
+                                                    style = NotaraMono.eyebrow,
+                                                    color = if (item.hasSyncedLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            if (item.durationSec > 0) {
+                                                Text(
+                                                    text = formatTimeMs(item.durationSec * 1000L),
+                                                    style = NotaraMono.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

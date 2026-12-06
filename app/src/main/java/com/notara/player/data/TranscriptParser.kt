@@ -5,6 +5,7 @@ import com.notara.player.data.db.TrackTranscriptEntity
 object TranscriptParser {
 
     private val lrcLineRegex = Regex("^\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]\\s*(.*)$")
+    private val lrcTagRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
     private val srtTimeRegex = Regex("(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})\\s*-->\\s*(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})")
 
     fun parse(rawText: String, trackHash: String): List<TrackTranscriptEntity> {
@@ -39,18 +40,21 @@ object TranscriptParser {
     private fun parseLrc(lines: List<String>, trackHash: String): List<TrackTranscriptEntity> {
         val result = mutableListOf<Pair<Long, String>>()
         for (raw in lines) {
-            val match = lrcLineRegex.matchEntire(raw.trim()) ?: continue
-            val min = match.groupValues[1].toLongOrNull() ?: 0L
-            val sec = match.groupValues[2].toLongOrNull() ?: 0L
-            val fracStr = match.groupValues[3]
-            val millis = when (fracStr.length) {
-                1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
-                2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
-                3 -> fracStr.toLongOrNull() ?: 0L
-                else -> 0L
-            }
-            val text = match.groupValues[4].trim()
-            if (text.isNotEmpty()) {
+            val trimmedLine = raw.trim()
+            val tagMatches = lrcTagRegex.findAll(trimmedLine).toList()
+            if (tagMatches.isEmpty()) continue
+            val text = trimmedLine.replace(lrcTagRegex, "").trim()
+            if (text.isEmpty()) continue
+            for (match in tagMatches) {
+                val min = match.groupValues[1].toLongOrNull() ?: 0L
+                val sec = match.groupValues[2].toLongOrNull() ?: 0L
+                val fracStr = match.groupValues[3]
+                val millis = when (fracStr.length) {
+                    1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+                    3 -> fracStr.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
                 val totalMs = min * 60_000L + sec * 1_000L + millis
                 result.add(totalMs to text)
             }

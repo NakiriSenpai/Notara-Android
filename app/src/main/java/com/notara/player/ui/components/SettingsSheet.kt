@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
@@ -64,6 +65,8 @@ fun SettingsSheet(
     allFolders: List<String>,
     sleepTimerRemainingMs: Long?,
     isBackgroundSyncing: Boolean,
+    autoFetchLyrics: Boolean,
+    onToggleAutoFetchLyrics: (Boolean) -> Unit,
     onSetSleepTimerMinutes: (Int) -> Unit,
     onOpenThemePicker: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
@@ -97,7 +100,7 @@ fun SettingsSheet(
             ) {
                 Column {
                     Text(
-                        text = "NOTARA · v5.1.0",
+                        text = "NOTARA · v5.2.0",
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -174,6 +177,45 @@ fun SettingsSheet(
                             Text(language.nativeName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
+                }
+            }
+
+            // Auto-Lirik Sinkron (LRCLIB) Toggle Card
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ext.glassSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (autoFetchLyrics) ext.accentBorder else ext.hairlineBorder,
+                        RoundedCornerShape(20.dp)
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleAutoFetchLyrics(!autoFetchLyrics) }
+                        .padding(15.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text("Auto-Lirik Sinkron (LRCLIB)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Otomatis ambil lirik berjalan (.lrc) untuk lagu lokal lalu simpan offline permanen.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(checked = autoFetchLyrics, onCheckedChange = onToggleAutoFetchLyrics)
                 }
             }
 

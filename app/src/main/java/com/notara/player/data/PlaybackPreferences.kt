@@ -20,6 +20,7 @@ object PlaybackPreferences {
     private const val KEY_SHUFFLE = "shuffle_enabled"
     private const val KEY_REPEAT = "repeat_mode"
     private const val KEY_MEDIASTORE_VERSION = "mediastore_version"
+    private const val KEY_AUTO_LYRICS = "auto_fetch_lyrics"
 
     // Audio Effects keys
     private const val KEY_VOL = "fx_volume_percent"
@@ -86,6 +87,18 @@ object PlaybackPreferences {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_MEDIASTORE_VERSION, version)
+            .apply()
+    }
+
+    fun loadAutoFetchLyrics(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_LYRICS, true)
+    }
+
+    fun saveAutoFetchLyrics(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_LYRICS, enabled)
             .apply()
     }
 

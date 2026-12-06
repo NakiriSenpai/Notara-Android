@@ -198,6 +198,11 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val isBackgroundSyncing by viewModel.isBackgroundSyncing.collectAsStateWithLifecycle()
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
+    val autoFetchLyrics by viewModel.autoFetchLyrics.collectAsStateWithLifecycle()
+    val isFetchingLyrics by viewModel.isFetchingLyrics.collectAsStateWithLifecycle()
+    val lyricsSearchResults by viewModel.lyricsSearchResults.collectAsStateWithLifecycle()
+    val isSearchingLyrics by viewModel.isSearchingLyrics.collectAsStateWithLifecycle()
+    val lyricsSearchError by viewModel.lyricsSearchError.collectAsStateWithLifecycle()
     val customCovers by viewModel.customCovers.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistTrackMap by viewModel.playlistTrackMap.collectAsStateWithLifecycle()
@@ -608,6 +613,10 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                     markers = markers,
                                     selectedMarker = selectedMarker,
                                     transcriptLines = transcriptLines,
+                                    isFetchingLyrics = isFetchingLyrics,
+                                    lyricsSearchResults = lyricsSearchResults,
+                                    isSearchingLyrics = isSearchingLyrics,
+                                    lyricsSearchError = lyricsSearchError,
                                     effectsState = effectsState,
                                     onBack = { showPlayerScreen = false },
                                     onToggleFavorite = { viewModel.toggleFavoriteTrack(activeTrack.trackHash) },
@@ -634,6 +643,11 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                     onAddTrackToPlaylist = { pl -> viewModel.addTrackToPlaylist(pl, activeTrack) },
                                     onSaveTranscriptRaw = viewModel::saveTranscriptText,
                                     onSyncTranscriptLine = viewModel::syncTranscriptLineToCurrentTime,
+                                    onFetchOnlineLyrics = viewModel::fetchOnlineLyricsNow,
+                                    onSearchOnlineLyrics = viewModel::searchOnlineLyrics,
+                                    onApplyOnlineLyrics = viewModel::applyOnlineLyricsCandidate,
+                                    onClearLyricsSearch = viewModel::clearLyricsSearch,
+                                    onShiftLyricsOffset = viewModel::shiftLyricsOffset,
                                     onImportTranscriptFile = { importTranscriptLauncher.launch(arrayOf("text/*", "application/octet-stream")) },
                                     onExportTranscriptLrc = {
                                         val safe = activeTrack.title.replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -659,6 +673,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                         allFolders = allAvailableFolders,
                         sleepTimerRemainingMs = sleepTimerRemainingMs,
                         isBackgroundSyncing = isBackgroundSyncing,
+                        autoFetchLyrics = autoFetchLyrics,
+                        onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
                         onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                         onOpenThemePicker = { showThemePicker = true },
                         onOpenLanguagePicker = { showLanguagePicker = true },

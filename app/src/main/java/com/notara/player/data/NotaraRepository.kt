@@ -153,6 +153,18 @@ class NotaraRepository(
         dao.updateTranscriptTimestamp(lineId, timestampMs)
     }
 
+    suspend fun shiftTranscriptTimestamps(trackHash: String, deltaMs: Long): Boolean {
+        val current = dao.getTranscriptOnce(trackHash)
+        if (current.none { it.startMs != null }) return false
+        val shifted = current.map { line ->
+            val ts = line.startMs
+            if (ts != null) line.copy(id = 0, startMs = (ts + deltaMs).coerceAtLeast(0L))
+            else line.copy(id = 0)
+        }
+        dao.replaceTranscript(trackHash, shifted)
+        return true
+    }
+
     // --- Waveforms ---
     suspend fun getCachedWaveform(trackHash: String): List<Float>? {
         val entity = dao.getWaveform(trackHash) ?: return null

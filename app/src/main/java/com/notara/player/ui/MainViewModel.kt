@@ -21,6 +21,8 @@ import com.notara.player.data.Id3TagWriter
 import com.notara.player.data.LibraryFilterConfig
 import com.notara.player.data.LibraryFilterPreferences
 import com.notara.player.data.LibrarySyncResult
+import com.notara.player.data.LrcLibCandidate
+import com.notara.player.data.LrcLibClient
 import com.notara.player.data.PlaybackPreferences
 import com.notara.player.data.TagWriteResult
 import com.notara.player.data.TrackSortMode
@@ -84,7 +86,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var observerDebounceJob: Job? = null
     private var mediaStoreObserver: ContentObserver? = null
     private var sleepTimerJob: Job? = null
+    private var autoLyricsJob: Job? = null
+    private var lyricsSearchJob: Job? = null
     private var lastSavedPosTickMs = 0L
+    private val attemptedAutoLyricsHashes = mutableSetOf<String>()
 
     private val savedPlayback = PlaybackPreferences.loadPlaybackState(application)
     private var pendingResumeTrackHash: String? = savedPlayback.lastTrackHash
@@ -222,6 +227,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _sleepTimerRemainingMs = MutableStateFlow<Long?>(null)
     val sleepTimerRemainingMs: StateFlow<Long?> = _sleepTimerRemainingMs.asStateFlow()
 
+    private val _autoFetchLyrics = MutableStateFlow(PlaybackPreferences.loadAutoFetchLyrics(application))
+    val autoFetchLyrics: StateFlow<Boolean> = _autoFetchLyrics.asStateFlow()
+
+    private val _isFetchingLyrics = MutableStateFlow(false)
+    val isFetchingLyrics: StateFlow<Boolean> = _isFetchingLyrics.asStateFlow()
+
+    private val _lyricsSearchResults = MutableStateFlow<List<LrcLibCandidate>>(emptyList())
+    val lyricsSearchResults: StateFlow<List<LrcLibCandidate>> = _lyricsSearchResults.asStateFlow()
+
+    private val _isSearchingLyrics = MutableStateFlow(false)
+    val isSearchingLyrics: StateFlow<Boolean> = _isSearchingLyrics.asStateFlow()
+
+    private val _lyricsSearchError = MutableStateFlow<String?>(null)
+    val lyricsSearchError: StateFlow<String?> = _lyricsSearchError.asStateFlow()
+
     private val _currentPositionMs = MutableStateFlow(savedPlayback.lastPositionMs)
     val currentPositionMs: StateFlow<Long> = _currentPositionMs.asStateFlow()
 
@@ -342,6 +362,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _selectedMarker.value = null
                             _abLoop.value = AbLoopState()
                             loadWaveformForTrack(matched)
+                            maybeAutoFetchLyrics(matched, force = false)
                             PlaybackPreferences.saveLastTrack(app, matched.trackHash, 0L)
                             viewModelScope.launch { repository.recordPlay(matched.trackHash) }
                         }
@@ -500,6 +521,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedMarker.value = null
         _abLoop.value = AbLoopState()
         loadWaveformForTrack(track)
+        maybeAutoFetchLyrics(track, force = false)
         PlaybackPreferences.saveLastTrack(app, track.trackHash, safeStartPos)
         viewModelScope.launch { repository.recordPlay(track.trackHash) }
 
@@ -823,7 +845,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.clearTrackCustomCover(trackHash) }
     }
 
-    // --- Transcripts & Full Backup ---
+    // --- Transcripts, LRCLIB Auto-Lyrics & Full Backup ---
+    fun setAutoFetchLyrics(enabled: Boolean) {
+        _autoFetchLyrics.value = enabled
+        PlaybackPreferences.saveAutoFetchLyrics(app, enabled)
+        if (enabled) {
+            _currentTrack.value?.let { maybeAutoFetchLyrics(it, force = false) }
+        }
+    }
+
+    private fun maybeAutoFetchLyrics(track: LocalTrack, force: Boolean) {
+        if (!force && !_autoFetchLyrics.value) return
+        if (!force && track.trackHash in attemptedAutoLyricsHashes) return
+        autoLyricsJob?.cancel()
+        autoLyricsJob = viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getTranscriptOnce(track.trackHash)
+            if (existing.isNotEmpty() && !force) return@launch
+            attemptedAutoLyricsHashes.add(track.trackHash)
+            _isFetchingLyrics.value = true
+            try {
+                val candidate = LrcLibClient.fetchBestLyricsForTrack(track)
+                val lyricsText = candidate?.bestLyricsText
+                if (lyricsText != null) {
+                    repository.saveTranscriptFromRaw(track.trackHash, lyricsText)
+                    if (_currentTrack.value?.trackHash == track.trackHash) {
+                        _statusMessage.value = if (candidate.hasSyncedLyrics) {
+                            "Lirik sinkron ditemukan (LRCLIB)"
+                        } else {
+                            "Lirik teks ditemukan (LRCLIB)"
+                        }
+                    }
+                } else if (force) {
+                    _statusMessage.value = "Lirik otomatis belum ketemu — coba Cari Manual"
+                }
+            } finally {
+                _isFetchingLyrics.value = false
+            }
+        }
+    }
+
+    fun fetchOnlineLyricsNow() {
+        val track = _currentTrack.value ?: return
+        maybeAutoFetchLyrics(track, force = true)
+    }
+
+    fun searchOnlineLyrics(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        lyricsSearchJob?.cancel()
+        lyricsSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            _isSearchingLyrics.value = true
+            _lyricsSearchError.value = null
+            try {
+                val results = LrcLibClient.searchLyrics(clean)
+                _lyricsSearchResults.value = results
+                if (results.isEmpty()) {
+                    _lyricsSearchError.value = "Lirik tidak ditemukan untuk \"$clean\". Coba judul/artis lain."
+                }
+            } catch (_: Exception) {
+                _lyricsSearchError.value = "Gagal terhubung ke LRCLIB. Periksa koneksi internet."
+            } finally {
+                _isSearchingLyrics.value = false
+            }
+        }
+    }
+
+    fun applyOnlineLyricsCandidate(candidate: LrcLibCandidate) {
+        val track = _currentTrack.value ?: return
+        val text = candidate.bestLyricsText ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveTranscriptFromRaw(track.trackHash, text)
+            _statusMessage.value = if (candidate.hasSyncedLyrics) {
+                "Lirik sinkron tersimpan offline"
+            } else {
+                "Lirik tersimpan offline"
+            }
+        }
+    }
+
+    fun clearLyricsSearch() {
+        lyricsSearchJob?.cancel()
+        _lyricsSearchResults.value = emptyList()
+        _lyricsSearchError.value = null
+        _isSearchingLyrics.value = false
+    }
+
+    fun shiftLyricsOffset(deltaMs: Long) {
+        val track = _currentTrack.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val shifted = repository.shiftTranscriptTimestamps(track.trackHash, deltaMs)
+            if (shifted) {
+                val secLabel = if (deltaMs > 0) "+%.1fs".format(deltaMs / 1000f) else "%.1fs".format(deltaMs / 1000f)
+                _statusMessage.value = "Timing lirik digeser $secLabel"
+            }
+        }
+    }
+
     fun saveTranscriptText(rawText: String) {
         val track = _currentTrack.value ?: return
         viewModelScope.launch { repository.saveTranscriptFromRaw(track.trackHash, rawText) }
@@ -909,6 +1026,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         sleepTimerJob?.cancel()
+        autoLyricsJob?.cancel()
+        lyricsSearchJob?.cancel()
         observerDebounceJob?.cancel()
         mediaStoreObserver?.let { obs ->
             runCatching { app.contentResolver.unregisterContentObserver(obs) }
