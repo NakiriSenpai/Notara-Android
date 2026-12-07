@@ -29,6 +29,7 @@ import com.notara.player.data.TagWriteResult
 import com.notara.player.data.TrackSortMode
 import com.notara.player.data.TranscriptParser
 import com.notara.player.data.db.PlaylistEntity
+import com.notara.player.data.db.TrackAudioProfileEntity
 import com.notara.player.data.db.TrackMarkerEntity
 import com.notara.player.data.db.TrackTranscriptEntity
 import com.notara.player.data.model.AudioEffectsState
@@ -60,10 +61,15 @@ import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class DuplicatePlaylistAlert(
-    val trackTitle: String,
-    val playlistName: String
+data class PlaylistDuplicateConflict(
+    val playlist: PlaylistEntity,
+    val newTracks: List<LocalTrack>,
+    val duplicateTracks: List<LocalTrack>
 )
+
+enum class SmartPlaylistType {
+    PINNED, MOST_PLAYED, RECENTLY_ADDED, NEVER_PLAYED
+}
 
 enum class NotaraRepeatMode { OFF, ALL, ONE }
 
@@ -93,6 +99,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lyricsSearchJob: Job? = null
     private var lastSavedPosTickMs = 0L
     private val attemptedAutoLyricsHashes = mutableSetOf<String>()
+    private var globalEffectsBaseline: AudioEffectsState = PlaybackPreferences.loadAudioEffects(application)
+    private var isApplyingTrackProfile = false
+    private val longAudioThresholdMs = 15L * 60L * 1000L
 
     private val savedPlayback = PlaybackPreferences.loadPlaybackState(application)
     private var pendingResumeTrackHash: String? = savedPlayback.lastTrackHash
@@ -174,6 +183,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Smart Playlists 100% Offline (Room Queries)
+    val smartPinnedTracks: StateFlow<List<LocalTrack>> = combine(
+        repository.observePinnedTrackHashes(),
+        visibleTracks
+    ) { pinnedHashes, visible ->
+        val pinnedSet = pinnedHashes.toSet()
+        visible.filter { it.trackHash in pinnedSet }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val smartMostPlayedTracks: StateFlow<List<LocalTrack>> = combine(
+        repository.observeMostPlayed(),
+        visibleTracks
+    ) { history, visible ->
+        val byHash = visible.associateBy { it.trackHash }
+        history.mapNotNull { byHash[it.trackHash] }.distinctBy { it.trackHash }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val smartRecentlyAddedTracks: StateFlow<List<LocalTrack>> = visibleTracks
+        .map { it.take(40) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val smartNeverPlayedTracks: StateFlow<List<LocalTrack>> = combine(
+        repository.observeAllPlayedHashes(),
+        visibleTracks
+    ) { playedHashes, visible ->
+        val playedSet = playedHashes.toSet()
+        visible.filter { it.trackHash !in playedSet }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val filteredTracks: StateFlow<List<LocalTrack>> = combine(
         visibleTracks,
         _selectedFolder,
@@ -232,6 +277,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _sleepTimerRemainingMs = MutableStateFlow<Long?>(null)
     val sleepTimerRemainingMs: StateFlow<Long?> = _sleepTimerRemainingMs.asStateFlow()
 
+    private val _sleepStopAfterCurrentTrack = MutableStateFlow(false)
+    val sleepStopAfterCurrentTrack: StateFlow<Boolean> = _sleepStopAfterCurrentTrack.asStateFlow()
+
+    private val _crossfadeSec = MutableStateFlow(PlaybackPreferences.loadCrossfadeSec(application))
+    val crossfadeSec: StateFlow<Int> = _crossfadeSec.asStateFlow()
+
+    private val _autoResumeLongAudio = MutableStateFlow(PlaybackPreferences.loadAutoResumeLongAudio(application))
+    val autoResumeLongAudio: StateFlow<Boolean> = _autoResumeLongAudio.asStateFlow()
+
+    private val _perTrackDspEnabled = MutableStateFlow(PlaybackPreferences.loadPerTrackDspEnabled(application))
+    val perTrackDspEnabled: StateFlow<Boolean> = _perTrackDspEnabled.asStateFlow()
+
     private val _autoFetchLyrics = MutableStateFlow(PlaybackPreferences.loadAutoFetchLyrics(application))
     val autoFetchLyrics: StateFlow<Boolean> = _autoFetchLyrics.asStateFlow()
 
@@ -268,8 +325,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    private val _duplicatePlaylistAlert = MutableStateFlow<DuplicatePlaylistAlert?>(null)
-    val duplicatePlaylistAlert: StateFlow<DuplicatePlaylistAlert?> = _duplicatePlaylistAlert.asStateFlow()
+    private val _playlistDuplicateConflict = MutableStateFlow<PlaylistDuplicateConflict?>(null)
+    val playlistDuplicateConflict: StateFlow<PlaylistDuplicateConflict?> = _playlistDuplicateConflict.asStateFlow()
+
+    val currentTrackHasCustomProfile: StateFlow<Boolean> = _currentTrack
+        .flatMapLatest { track ->
+            if (track == null) flowOf(false)
+            else repository.observeTrackAudioProfile(track.trackHash).map { it != null }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val markers: StateFlow<List<TrackMarkerEntity>> = _currentTrack
         .flatMapLatest { track ->
@@ -375,10 +439,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _isPlaying.value = isPlaying
                         if (!isPlaying) {
                             PlaybackPreferences.saveLastPosition(app, _currentPositionMs.value)
+                            persistLongAudioResumeIfNeeded(_currentTrack.value, _currentPositionMs.value)
                         }
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        val prevTrack = _currentTrack.value
+                        if (prevTrack != null) {
+                            persistLongAudioResumeIfNeeded(prevTrack, _currentPositionMs.value)
+                        }
+                        if (_sleepStopAfterCurrentTrack.value &&
+                            reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                        ) {
+                            _sleepStopAfterCurrentTrack.value = false
+                            mc.pause()
+                            mc.volume = 1f
+                            _statusMessage.value = currentStrings.sleepTimerDoneStatus
+                        }
                         val mediaId = mediaItem?.mediaId ?: return
                         val matched = _rawTracks.value.firstOrNull { it.trackHash == mediaId }
                         if (matched != null && matched.trackHash != _currentTrack.value?.trackHash) {
@@ -388,6 +465,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _abLoop.value = AbLoopState()
                             loadWaveformForTrack(matched)
                             maybeAutoFetchLyrics(matched, force = false)
+                            applyPerTrackProfileIfAvailable(matched.trackHash)
                             PlaybackPreferences.saveLastTrack(app, matched.trackHash, 0L)
                             viewModelScope.launch { repository.recordPlay(matched.trackHash) }
                         }
@@ -415,11 +493,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _currentPositionMs.value = loop.startMs
                     }
 
-                    // Simpan posisi terakhir setiap ~5 detik agar hemat I/O
+                    // Smooth Crossfade volume envelope (ketika Sleep Timer tidak sedang fade-out)
+                    val cfSec = _crossfadeSec.value
+                    val sleepRem = _sleepTimerRemainingMs.value
+                    val isSleepFading = sleepRem != null && sleepRem in 1L..10_000L
+                    if (!isSleepFading && cfSec > 0 && dur > (cfSec * 2500L) && !loop.isActive) {
+                        val cfMs = cfSec * 1000L
+                        val fadeInMs = (cfMs / 2L).coerceAtLeast(800L)
+                        val remainingMs = (dur - pos).coerceAtLeast(0L)
+                        val targetVol = when {
+                            remainingMs in 0L..cfMs -> (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1f)
+                            pos in 0L..fadeInMs -> (pos.toFloat() / fadeInMs.toFloat()).coerceIn(0.18f, 1f)
+                            else -> 1f
+                        }
+                        if (kotlin.math.abs(mc.volume - targetVol) > 0.02f) {
+                            mc.volume = targetVol
+                        }
+                    } else if (!isSleepFading && mc.volume < 0.99f) {
+                        mc.volume = 1f
+                    }
+
+                    // Simpan posisi terakhir setiap ~5 detik agar hemat I/O (+ Auto-Resume Audio Panjang)
                     val nowElapsed = SystemClock.elapsedRealtime()
                     if (nowElapsed - lastSavedPosTickMs >= 5000L) {
                         lastSavedPosTickMs = nowElapsed
                         PlaybackPreferences.saveLastPosition(app, pos)
+                        persistLongAudioResumeIfNeeded(_currentTrack.value, pos)
                     }
                 }
                 delay(180L)
@@ -532,6 +631,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playTrack(track: LocalTrack, queue: List<LocalTrack> = filteredTracks.value, startPositionMs: Long = 0L) {
+        val prevTrack = _currentTrack.value
+        if (prevTrack != null && prevTrack.trackHash != track.trackHash) {
+            persistLongAudioResumeIfNeeded(prevTrack, _currentPositionMs.value)
+        }
+
         val activeQueue = if (queue.any { it.trackHash == track.trackHash }) queue else listOf(track)
         val startIndex = activeQueue.indexOfFirst { it.trackHash == track.trackHash }.coerceAtLeast(0)
         val safeStartPos = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(1L))
@@ -547,6 +651,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _abLoop.value = AbLoopState()
         loadWaveformForTrack(track)
         maybeAutoFetchLyrics(track, force = false)
+        applyPerTrackProfileIfAvailable(track.trackHash)
         PlaybackPreferences.saveLastTrack(app, track.trackHash, safeStartPos)
         viewModelScope.launch { repository.recordPlay(track.trackHash) }
 
@@ -559,6 +664,120 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mc.prepare()
         mc.play()
         NotaraPlaybackService.updateAudioEffects(_effectsState.value)
+
+        // Auto-Resume untuk audio panjang (>= 15 menit) bila dimulai dari awal
+        if (startPositionMs == 0L && _autoResumeLongAudio.value && track.durationMs >= longAudioThresholdMs) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val savedMs = repository.getResumePositionMs(track.trackHash) ?: return@launch
+                if (savedMs in 10_000L..((track.durationMs * 0.96).toLong())) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        if (_currentTrack.value?.trackHash == track.trackHash) {
+                            controller?.seekTo(savedMs)
+                            _currentPositionMs.value = savedMs
+                            _statusMessage.value = currentStrings.autoResumedStatus(formatTimeMs(savedMs))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistLongAudioResumeIfNeeded(track: LocalTrack?, positionMs: Long) {
+        if (track == null || !_autoResumeLongAudio.value || track.durationMs < longAudioThresholdMs) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val nearEnd = track.durationMs > 0L && positionMs >= (track.durationMs * 0.96).toLong()
+            if (nearEnd || positionMs < 10_000L) {
+                repository.clearResumePosition(track.trackHash)
+            } else {
+                repository.saveResumePositionMs(track.trackHash, positionMs)
+            }
+        }
+    }
+
+    private fun applyPerTrackProfileIfAvailable(trackHash: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val profile = if (_perTrackDspEnabled.value) repository.getTrackAudioProfileOnce(trackHash) else null
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (_currentTrack.value?.trackHash != trackHash) return@withContext
+                isApplyingTrackProfile = true
+                try {
+                    if (profile != null) {
+                        val applied = globalEffectsBaseline.copy(
+                            volumePercent = profile.volumePercent.coerceIn(0, 200),
+                            speed = profile.speed.coerceIn(0.5f, 2.0f),
+                            pitch = profile.pitch.coerceIn(0.5f, 2.0f)
+                        )
+                        _effectsState.value = applied
+                        NotaraPlaybackService.updateAudioEffects(applied)
+                        if (profile.abStartMs != null && profile.abEndMs != null && profile.abEndMs > profile.abStartMs) {
+                            _abLoop.value = AbLoopState(profile.abStartMs, profile.abEndMs)
+                        }
+                    } else if (_effectsState.value != globalEffectsBaseline) {
+                        _effectsState.value = globalEffectsBaseline
+                        NotaraPlaybackService.updateAudioEffects(globalEffectsBaseline)
+                    }
+                } finally {
+                    isApplyingTrackProfile = false
+                }
+            }
+        }
+    }
+
+    fun saveCurrentTrackAudioProfile() {
+        val track = _currentTrack.value ?: return
+        val fx = _effectsState.value
+        val loop = _abLoop.value
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveTrackAudioProfile(
+                TrackAudioProfileEntity(
+                    trackHash = track.trackHash,
+                    volumePercent = fx.volumePercent,
+                    speed = fx.speed,
+                    pitch = fx.pitch,
+                    abStartMs = if (loop.isActive) loop.startMs else null,
+                    abEndMs = if (loop.isActive) loop.endMs else null
+                )
+            )
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                _statusMessage.value = currentStrings.trackProfileSavedStatus
+            }
+        }
+    }
+
+    fun clearCurrentTrackAudioProfile() {
+        val track = _currentTrack.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.clearTrackAudioProfile(track.trackHash)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                isApplyingTrackProfile = true
+                try {
+                    _effectsState.value = globalEffectsBaseline
+                    NotaraPlaybackService.updateAudioEffects(globalEffectsBaseline)
+                    _abLoop.value = AbLoopState()
+                } finally {
+                    isApplyingTrackProfile = false
+                }
+                _statusMessage.value = currentStrings.trackProfileClearedStatus
+            }
+        }
+    }
+
+    fun setCrossfadeSec(seconds: Int) {
+        val clean = seconds.coerceIn(0, 10)
+        _crossfadeSec.value = clean
+        PlaybackPreferences.saveCrossfadeSec(app, clean)
+        if (clean == 0) controller?.volume = 1f
+    }
+
+    fun setAutoResumeLongAudio(enabled: Boolean) {
+        _autoResumeLongAudio.value = enabled
+        PlaybackPreferences.saveAutoResumeLongAudio(app, enabled)
+    }
+
+    fun setPerTrackDspEnabled(enabled: Boolean) {
+        _perTrackDspEnabled.value = enabled
+        PlaybackPreferences.savePerTrackDspEnabled(app, enabled)
+        _currentTrack.value?.let { applyPerTrackProfileIfAvailable(it.trackHash) }
     }
 
     private fun toMediaItem(item: LocalTrack): MediaItem = MediaItem.Builder()
@@ -588,8 +807,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = currentStrings.playNextStatus(track.title)
     }
 
+    fun playNextBatchInQueue(tracks: List<LocalTrack>) {
+        if (tracks.isEmpty()) return
+        val mc = controller
+        val currentQ = _currentQueue.value
+        if (mc == null || mc.mediaItemCount == 0 || currentQ.isEmpty()) {
+            playTrack(tracks.first(), tracks)
+            return
+        }
+        val insertIndex = (mc.currentMediaItemIndex + 1).coerceIn(0, currentQ.size)
+        val updatedQueue = currentQ.toMutableList().apply { addAll(insertIndex, tracks) }
+        _currentQueue.value = updatedQueue
+        mc.addMediaItems(insertIndex, tracks.map { toMediaItem(it) })
+        _statusMessage.value = currentStrings.batchAddedToQueueStatus(tracks.size)
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val q = _currentQueue.value
+        if (fromIndex !in q.indices || toIndex !in q.indices || fromIndex == toIndex) return
+        val mutable = q.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        _currentQueue.value = mutable
+        controller?.moveMediaItem(fromIndex, toIndex)
+    }
+
+    fun removeQueueItem(index: Int) {
+        val q = _currentQueue.value
+        if (index !in q.indices || q.size <= 1) return
+        val mutable = q.toMutableList().apply { removeAt(index) }
+        _currentQueue.value = mutable
+        controller?.removeMediaItem(index)
+        _statusMessage.value = currentStrings.queueItemRemovedStatus
+    }
+
+    fun saveCurrentQueueAsPlaylist(name: String) {
+        val queue = _currentQueue.value
+        if (queue.isEmpty()) return
+        val cleanName = name.trim().ifBlank { "Queue Playlist" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val newId = repository.createPlaylist(cleanName, null)
+            repository.addTracksBatchToPlaylist(
+                playlistId = newId,
+                newHashes = queue.map { it.trackHash }.distinct(),
+                replaceHashes = emptyList()
+            )
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                _statusMessage.value = currentStrings.queueSavedAsPlaylistStatus(cleanName, queue.size)
+            }
+        }
+    }
+
+    fun setSleepEndOfTrack() {
+        sleepTimerJob?.cancel()
+        _sleepTimerRemainingMs.value = null
+        controller?.volume = 1f
+        _sleepStopAfterCurrentTrack.value = true
+        _statusMessage.value = currentStrings.sleepEndOfTrackSetStatus
+    }
+
     fun setSleepTimerMinutes(minutes: Int) {
         sleepTimerJob?.cancel()
+        _sleepStopAfterCurrentTrack.value = false
         if (minutes <= 0) {
             _sleepTimerRemainingMs.value = null
             controller?.volume = 1f
@@ -604,8 +883,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 val remaining = (endElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
                 _sleepTimerRemainingMs.value = remaining
-                if (remaining in 1L..5000L) {
-                    val fadeVol = (remaining.toFloat() / 5000f).coerceIn(0.05f, 1f)
+                if (remaining in 1L..10_000L) {
+                    val fadeVol = (remaining.toFloat() / 10_000f).coerceIn(0.05f, 1f)
                     controller?.volume = fadeVol
                 }
                 if (remaining <= 0L) {
@@ -615,7 +894,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _statusMessage.value = currentStrings.sleepTimerDoneStatus
                     break
                 }
-                delay(500L)
+                delay(400L)
             }
         }
     }
@@ -839,19 +1118,140 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.deletePlaylist(playlist.id) }
     }
 
-    fun addTrackToPlaylist(playlist: PlaylistEntity, track: LocalTrack) {
-        viewModelScope.launch {
-            val added = repository.addTrackToPlaylistIfAbsent(playlist.id, track.trackHash)
-            if (added) {
-                _statusMessage.value = "+ ${playlist.name}"
-            } else {
-                _duplicatePlaylistAlert.value = DuplicatePlaylistAlert(track.title, playlist.name)
+    fun saveBatchTrackMetadata(tracks: List<LocalTrack>, newArtist: String?, newAlbum: String?) {
+        if (tracks.isEmpty()) return
+        val cleanArtist = newArtist?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanAlbum = newAlbum?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanArtist == null && cleanAlbum == null) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            var successCount = 0
+            val updatedIds = mutableMapOf<Long, Pair<String, String>>()
+            tracks.forEach { track ->
+                val targetArtist = cleanArtist ?: track.artist
+                val targetAlbum = cleanAlbum ?: track.album
+                val res = Id3TagWriter.writeBatchArtistAndAlbum(app, track.contentUri, cleanArtist, cleanAlbum)
+                if (res is TagWriteResult.Success) {
+                    repository.updateTrackArtistAlbumInCache(track.mediaStoreId, targetArtist, targetAlbum)
+                    updatedIds[track.mediaStoreId] = targetArtist to targetAlbum
+                    successCount++
+                }
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (updatedIds.isNotEmpty()) {
+                    _rawTracks.value = _rawTracks.value.map { item ->
+                        val pair = updatedIds[item.mediaStoreId]
+                        if (pair != null) item.copy(artist = pair.first, album = pair.second) else item
+                    }
+                    _currentTrack.value?.let { cur ->
+                        val pair = updatedIds[cur.mediaStoreId]
+                        if (pair != null) _currentTrack.value = cur.copy(artist = pair.first, album = pair.second)
+                    }
+                    _statusMessage.value = currentStrings.batchTagUpdatedStatus(successCount)
+                }
             }
         }
     }
 
-    fun dismissDuplicateAlert() {
-        _duplicatePlaylistAlert.value = null
+    fun updateBatchTrackCustomCover(trackHashes: List<String>, sourceUri: Uri) {
+        if (trackHashes.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPath = coverStorage.saveCustomCover(sourceUri, "batch_${System.currentTimeMillis()}")
+            if (savedPath != null) {
+                trackHashes.distinct().forEach { hash ->
+                    repository.setTrackCustomCover(hash, savedPath)
+                }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _statusMessage.value = currentStrings.batchCoverUpdatedStatus(trackHashes.size)
+                }
+            }
+        }
+    }
+
+    fun addFavoritesBatch(tracks: List<LocalTrack>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            tracks.distinctBy { it.trackHash }.forEach { track ->
+                if (track.trackHash !in favoriteHashes.value) {
+                    repository.toggleFavorite(track.trackHash, currentlyFav = false)
+                }
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                _statusMessage.value = currentStrings.batchFavoritesUpdatedStatus(tracks.size)
+            }
+        }
+    }
+
+    fun addTrackToPlaylist(playlist: PlaylistEntity, track: LocalTrack) {
+        addTracksToPlaylist(playlist, listOf(track))
+    }
+
+    fun addTracksToPlaylist(playlist: PlaylistEntity, tracks: List<LocalTrack>) {
+        val uniqueTracks = tracks.distinctBy { it.trackHash }
+        if (uniqueTracks.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getPlaylistTrackHashes(playlist.id)
+            val (duplicates, fresh) = uniqueTracks.partition { it.trackHash in existing }
+            if (duplicates.isEmpty()) {
+                repository.addTracksBatchToPlaylist(
+                    playlistId = playlist.id,
+                    newHashes = fresh.map { it.trackHash },
+                    replaceHashes = emptyList()
+                )
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _statusMessage.value = currentStrings.batchAddedToPlaylistStatus(fresh.size, playlist.name)
+                }
+            } else {
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _playlistDuplicateConflict.value = PlaylistDuplicateConflict(
+                        playlist = playlist,
+                        newTracks = fresh,
+                        duplicateTracks = duplicates
+                    )
+                }
+            }
+        }
+    }
+
+    fun resolveDuplicateConflictSkip() {
+        val conflict = _playlistDuplicateConflict.value ?: return
+        _playlistDuplicateConflict.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            if (conflict.newTracks.isNotEmpty()) {
+                repository.addTracksBatchToPlaylist(
+                    playlistId = conflict.playlist.id,
+                    newHashes = conflict.newTracks.map { it.trackHash },
+                    replaceHashes = emptyList()
+                )
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _statusMessage.value = currentStrings.batchAddedToPlaylistStatus(conflict.newTracks.size, conflict.playlist.name)
+                }
+            } else {
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _statusMessage.value = currentStrings.batchSkippedDuplicatesStatus(conflict.duplicateTracks.size, conflict.playlist.name)
+                }
+            }
+        }
+    }
+
+    fun resolveDuplicateConflictReplace() {
+        val conflict = _playlistDuplicateConflict.value ?: return
+        _playlistDuplicateConflict.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.addTracksBatchToPlaylist(
+                playlistId = conflict.playlist.id,
+                newHashes = conflict.newTracks.map { it.trackHash },
+                replaceHashes = conflict.duplicateTracks.map { it.trackHash }
+            )
+            val total = conflict.newTracks.size + conflict.duplicateTracks.size
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                _statusMessage.value = currentStrings.batchAddedToPlaylistStatus(total, conflict.playlist.name)
+            }
+        }
+    }
+
+    fun dismissDuplicateConflict() {
+        _playlistDuplicateConflict.value = null
     }
 
     fun removeTrackFromPlaylist(playlistId: Long, trackHash: String) {
@@ -992,6 +1392,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return BackupExporter.exportMarkersToJson(track.title, track.trackHash, repository.getMarkersOnce(track.trackHash))
     }
 
+    suspend fun buildMarkersPlainText(): String? {
+        val track = _currentTrack.value ?: return null
+        val list = repository.getMarkersOnce(track.trackHash)
+        if (list.isEmpty()) return null
+        return buildString {
+            appendLine("${track.title} — ${currentStrings.displayArtist(track.artist)}")
+            appendLine("Notara Timestamp Pins (${list.size}):")
+            list.forEach { m ->
+                append("[${formatTimeMs(m.timestampMs)}] ${m.title}")
+                if (m.description.isNotBlank()) append(" — ${m.description}")
+                appendLine()
+            }
+        }.trim()
+    }
+
     fun importMarkersJson(json: String) {
         val track = _currentTrack.value ?: return
         viewModelScope.launch {
@@ -1034,7 +1449,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun updateEffects(transform: (AudioEffectsState) -> AudioEffectsState) {
         val updated = transform(_effectsState.value)
         _effectsState.value = updated
-        PlaybackPreferences.saveAudioEffects(app, updated)
+        if (!isApplyingTrackProfile) {
+            globalEffectsBaseline = updated
+            PlaybackPreferences.saveAudioEffects(app, updated)
+        }
         NotaraPlaybackService.updateAudioEffects(updated)
     }
 

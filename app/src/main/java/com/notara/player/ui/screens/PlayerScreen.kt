@@ -40,6 +40,8 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -50,6 +52,7 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -178,7 +181,11 @@ fun PlayerScreen(
     onImportTranscriptFile: () -> Unit,
     onExportTranscriptLrc: () -> Unit,
     onExportMarkersJson: () -> Unit,
-    onImportMarkersJson: () -> Unit
+    onImportMarkersJson: () -> Unit,
+    onCopyMarkersText: () -> Unit = {},
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    onRemoveQueueItem: (Int) -> Unit = {},
+    onSaveQueueAsPlaylist: (String) -> Unit = {}
 ) {
     val strings = LocalNotaraStrings.current
     val ext = LocalNotaraColors.current
@@ -193,6 +200,7 @@ fun PlayerScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showPlaylistPicker by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showSaveQueueDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedMarker?.id) {
         if (selectedMarker != null) {
@@ -302,6 +310,11 @@ fun PlayerScreen(
                                     text = { Text(strings.exportMarkersJson) },
                                     leadingIcon = { Icon(Icons.Rounded.FileDownload, null) },
                                     onClick = { showMoreMenu = false; onExportMarkersJson() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings.copyPinsTextMenu) },
+                                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                                    onClick = { showMoreMenu = false; onCopyMarkersText() }
                                 )
                             }
                         }
@@ -674,9 +687,35 @@ fun PlayerScreen(
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
-                Text(strings.upNextEyebrow(queue.size), style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(2.dp))
-                Text(strings.queueTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(strings.upNextEyebrow(queue.size), style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(2.dp))
+                        Text(strings.queueTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                    }
+                    if (queue.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .border(1.dp, ext.accentBorder, RoundedCornerShape(999.dp))
+                                .clickable { showSaveQueueDialog = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlaylistAdd, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                Text(strings.saveQueueAsPlaylistBtn, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
                     state = queueListState,
@@ -695,23 +734,23 @@ fun PlayerScreen(
                                     onJumpQueueIndex(idx)
                                     showQueueSheet = false
                                 }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "%02d".format(idx + 1),
                                 style = NotaraMono.labelSmall,
                                 color = if (isCur) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.width(24.dp)
+                                modifier = Modifier.width(22.dp)
                             )
                             CozyArtwork(
                                 customCoverPath = customCovers[item.trackHash],
                                 albumArtUri = item.albumArtUri,
                                 seedKey = item.trackHash,
-                                sizeDp = 42,
+                                sizeDp = 40,
                                 cornerDp = 10
                             )
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(9.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     item.title,
@@ -720,14 +759,56 @@ fun PlayerScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(strings.displayArtist(item.artist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(strings.displayArtist(item.artist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(formatTimeMs(item.durationMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (idx > 0) {
+                                IconButton(onClick = { onMoveQueueItem(idx, idx - 1) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Rounded.KeyboardArrowUp, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (idx < queue.lastIndex) {
+                                IconButton(onClick = { onMoveQueueItem(idx, idx + 1) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Rounded.KeyboardArrowDown, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (queue.size > 1 && !isCur) {
+                                IconButton(onClick = { onRemoveQueueItem(idx) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Rounded.Close, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showSaveQueueDialog) {
+        var queuePlName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSaveQueueDialog = false },
+            title = { Text(strings.saveQueueDialogTitle) },
+            text = {
+                OutlinedTextField(
+                    value = queuePlName,
+                    onValueChange = { queuePlName = it },
+                    label = { Text(strings.playlistNameLabel) },
+                    placeholder = { Text(strings.playlistNameHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val clean = queuePlName.trim().ifBlank { "Queue Playlist" }
+                    onSaveQueueAsPlaylist(clean)
+                    showSaveQueueDialog = false
+                }) { Text(strings.saveBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveQueueDialog = false }) { Text(strings.cancelBtn) }
+            }
+        )
     }
 
     if (showAddMarkerDialog) {

@@ -1,14 +1,22 @@
 package com.notara.player.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,19 +25,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +52,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -48,11 +62,16 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +92,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,12 +102,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.notara.player.data.TrackSortMode
 import com.notara.player.data.db.PlaylistEntity
 import com.notara.player.data.model.LocalTrack
+import com.notara.player.ui.SmartPlaylistType
 import com.notara.player.ui.components.CozyArtwork
 import com.notara.player.ui.components.MiniEqualizerBars
 import com.notara.player.ui.formatTimeMs
@@ -95,6 +121,7 @@ import com.notara.player.ui.i18n.LocalNotaraStrings
 import com.notara.player.ui.theme.LocalNotaraColors
 import com.notara.player.ui.theme.NotaraMono
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun SearchLibraryScreen(
@@ -122,13 +149,36 @@ fun SearchLibraryScreen(
     onEditTrackMetadata: (LocalTrack) -> Unit,
     onPickTrackCover: (LocalTrack) -> Unit,
     onResetTrackCover: (LocalTrack) -> Unit,
-    onAddTrackToPlaylist: (PlaylistEntity, LocalTrack) -> Unit
+    onAddTrackToPlaylist: (PlaylistEntity, LocalTrack) -> Unit,
+    onAddTracksBatchToPlaylist: (PlaylistEntity, List<LocalTrack>) -> Unit = { pl, list -> list.forEach { onAddTrackToPlaylist(pl, it) } },
+    onPlayNextBatch: (List<LocalTrack>) -> Unit = { list -> list.forEach(onPlayNext) },
+    onBatchEditTracks: (List<LocalTrack>) -> Unit = {},
+    onBatchAddFavorites: (List<LocalTrack>) -> Unit = {}
 ) {
     val strings = LocalNotaraStrings.current
     val ext = LocalNotaraColors.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var showSortMenu by remember { mutableStateOf(false) }
-    var trackForPlaylistPicker by remember { mutableStateOf<LocalTrack?>(null) }
+    var tracksForPlaylistPicker by remember { mutableStateOf<List<LocalTrack>?>(null) }
+    var selectedHashes by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val isSelectionMode = selectedHashes.isNotEmpty()
+    val visibleHashSet = remember(filteredTracks) { filteredTracks.mapTo(HashSet(filteredTracks.size)) { it.trackHash } }
+    val allVisibleSelected = isSelectionMode && filteredTracks.isNotEmpty() && filteredTracks.all { it.trackHash in selectedHashes }
+    val selectedTracks = remember(filteredTracks, selectedHashes) {
+        if (selectedHashes.isEmpty()) emptyList()
+        else filteredTracks.filter { it.trackHash in selectedHashes }
+    }
+
+    fun toggleTrackSelection(hash: String, withHaptic: Boolean = false) {
+        if (withHaptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        selectedHashes = if (hash in selectedHashes) selectedHashes - hash else selectedHashes + hash
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedHashes = emptySet()
+    }
 
     val currentIndexInList = remember(filteredTracks, currentTrack?.trackHash) {
         val curHash = currentTrack?.trackHash ?: return@remember -1
@@ -163,50 +213,128 @@ fun SearchLibraryScreen(
                 .fillMaxSize()
                 .padding(top = 12.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = { Text(strings.searchPlaceholder, style = MaterialTheme.typography.bodyMedium) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchChange("") }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+            if (isSelectionMode) {
+                // Contextual Multi-Select Header Bar + Select All / Clear All
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = ext.glassSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .border(1.dp, ext.accentBorder, RoundedCornerShape(20.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { selectedHashes = emptySet() }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = strings.selectedCountLabel(selectedTracks.size),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (allVisibleSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else ext.glassInset,
+                            modifier = Modifier
+                                .border(1.dp, if (allVisibleSelected) ext.accentBorder else ext.hairlineBorder, RoundedCornerShape(999.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedHashes = if (allVisibleSelected) emptySet() else visibleHashSet
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SelectAll,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (allVisibleSelected) strings.deselectAllBtn else strings.selectAllBtn,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = ext.glassSurface,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        unfocusedBorderColor = ext.hairlineBorder,
-                        focusedBorderColor = ext.accentBorder
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                Box {
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        placeholder = { Text(strings.searchPlaceholder, style = MaterialTheme.typography.bodyMedium) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchChange("") }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = ext.glassSurface,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedBorderColor = ext.hairlineBorder,
+                            focusedBorderColor = ext.accentBorder
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = ext.glassSurface,
                         modifier = Modifier.border(1.dp, ext.hairlineBorder, RoundedCornerShape(16.dp))
                     ) {
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort", tint = MaterialTheme.colorScheme.primary)
+                        IconButton(
+                            onClick = {
+                                if (filteredTracks.isNotEmpty()) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedHashes = setOf(filteredTracks.first().trackHash)
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.SelectAll, contentDescription = strings.selectAllBtn, tint = MaterialTheme.colorScheme.primary)
                         }
                     }
-                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                        DropdownMenuItem(text = { Text(strings.sortNewest) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DATE_ADDED) })
-                        DropdownMenuItem(text = { Text(strings.sortTitleAz) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.TITLE_AZ) })
-                        DropdownMenuItem(text = { Text(strings.sortDurationDesc) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DURATION_DESC) })
-                        DropdownMenuItem(text = { Text(strings.sortFavoritesFirst) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.FAVORITES_FIRST) })
+                    Box {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ext.glassSurface,
+                            modifier = Modifier.border(1.dp, ext.hairlineBorder, RoundedCornerShape(16.dp))
+                        ) {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                            DropdownMenuItem(text = { Text(strings.sortNewest) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DATE_ADDED) })
+                            DropdownMenuItem(text = { Text(strings.sortTitleAz) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.TITLE_AZ) })
+                            DropdownMenuItem(text = { Text(strings.sortDurationDesc) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.DURATION_DESC) })
+                            DropdownMenuItem(text = { Text(strings.sortFavoritesFirst) }, onClick = { showSortMenu = false; onSortModeSelect(TrackSortMode.FAVORITES_FIRST) })
+                        }
                     }
                 }
             }
@@ -289,39 +417,160 @@ fun SearchLibraryScreen(
                     Text(strings.noAudioFound, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 124.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    itemsIndexed(
-                        items = filteredTracks,
-                        key = { _, item -> item.mediaStoreId },
-                        contentType = { _, _ -> "track_row" }
-                    ) { index, track ->
-                        TrackListRow(
-                            indexNumber = index + 1,
-                            track = track,
-                            customCoverPath = customCovers[track.trackHash],
-                            isCurrent = track.trackHash == currentTrack?.trackHash,
-                            isPlaying = isPlaying,
-                            isFavorite = track.trackHash in favoriteHashes,
-                            onToggleFavorite = { onToggleFavoriteTrack(track.trackHash) },
-                            onClick = { onTrackClick(track, filteredTracks) },
-                            onPlayNext = { onPlayNext(track) },
-                            onEditMetadata = { onEditTrackMetadata(track) },
-                            onAddToPlaylist = { trackForPlaylistPicker = track },
-                            onPickCover = { onPickTrackCover(track) },
-                            onResetCover = { onResetTrackCover(track) }
+                // Box membungkus LazyColumn + left vertical drag-to-select rail (ala Google Photos!)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = if (isSelectionMode) 172.dp else 124.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(
+                            items = filteredTracks,
+                            key = { _, item -> item.mediaStoreId },
+                            contentType = { _, _ -> "track_row" }
+                        ) { index, track ->
+                            val isSelected = track.trackHash in selectedHashes
+                            TrackListRow(
+                                indexNumber = index + 1,
+                                track = track,
+                                customCoverPath = customCovers[track.trackHash],
+                                isCurrent = track.trackHash == currentTrack?.trackHash,
+                                isPlaying = isPlaying,
+                                isFavorite = track.trackHash in favoriteHashes,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = isSelected,
+                                onToggleFavorite = { onToggleFavoriteTrack(track.trackHash) },
+                                onClick = {
+                                    if (isSelectionMode) toggleTrackSelection(track.trackHash)
+                                    else onTrackClick(track, filteredTracks)
+                                },
+                                onLongClick = { toggleTrackSelection(track.trackHash, withHaptic = true) },
+                                onSwipeToggleSelect = { toggleTrackSelection(track.trackHash, withHaptic = true) },
+                                onPlayNext = { onPlayNext(track) },
+                                onEditMetadata = { onEditTrackMetadata(track) },
+                                onAddToPlaylist = { tracksForPlaylistPicker = listOf(track) },
+                                onPickCover = { onPickTrackCover(track) },
+                                onResetCover = { onResetTrackCover(track) }
+                            )
+                        }
+                    }
+
+                    // Drag-to-Select vertical rail di sisi kiri saat mode multi-select aktif
+                    if (isSelectionMode) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .width(44.dp)
+                                .fillMaxHeight()
+                                .pointerInput(filteredTracks) {
+                                    var targetSelectState = true
+                                    var lastTouchedIndex = -1
+                                    detectVerticalDragGestures(
+                                        onDragStart = { startOffset ->
+                                            val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                                startOffset.y.toInt() in info.offset..(info.offset + info.size)
+                                            }
+                                            if (hit != null && hit.index in filteredTracks.indices) {
+                                                val h = filteredTracks[hit.index].trackHash
+                                                targetSelectState = h !in selectedHashes
+                                                lastTouchedIndex = hit.index
+                                                selectedHashes = if (targetSelectState) selectedHashes + h else selectedHashes - h
+                                            }
+                                        },
+                                        onVerticalDrag = { change, _ ->
+                                            change.consume()
+                                            val y = change.position.y.toInt()
+                                            val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                                y in info.offset..(info.offset + info.size)
+                                            }
+                                            if (hit != null && hit.index != lastTouchedIndex && hit.index in filteredTracks.indices) {
+                                                lastTouchedIndex = hit.index
+                                                val h = filteredTracks[hit.index].trackHash
+                                                selectedHashes = if (targetSelectState) selectedHashes + h else selectedHashes - h
+                                            }
+                                        },
+                                        onDragEnd = { lastTouchedIndex = -1 },
+                                        onDragCancel = { lastTouchedIndex = -1 }
+                                    )
+                                }
                         )
                     }
                 }
             }
         }
 
+        // Floating Multi-Select Batch Action Dock
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 14.dp, vertical = if (currentTrack != null) 96.dp else 16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, ext.accentBorder, RoundedCornerShape(24.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BatchActionDockButton(
+                        icon = Icons.Rounded.PlaylistAdd,
+                        label = strings.batchPlaylistAction,
+                        highlighted = true,
+                        onClick = {
+                            if (selectedTracks.isNotEmpty()) {
+                                tracksForPlaylistPicker = selectedTracks
+                            }
+                        }
+                    )
+                    BatchActionDockButton(
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        label = strings.batchQueueAction,
+                        onClick = {
+                            if (selectedTracks.isNotEmpty()) {
+                                onPlayNextBatch(selectedTracks)
+                                selectedHashes = emptySet()
+                            }
+                        }
+                    )
+                    BatchActionDockButton(
+                        icon = Icons.Rounded.Edit,
+                        label = strings.batchTagAction,
+                        onClick = {
+                            if (selectedTracks.isNotEmpty()) {
+                                onBatchEditTracks(selectedTracks)
+                                selectedHashes = emptySet()
+                            }
+                        }
+                    )
+                    BatchActionDockButton(
+                        icon = Icons.Rounded.Favorite,
+                        label = strings.batchFavoriteAction,
+                        onClick = {
+                            if (selectedTracks.isNotEmpty()) {
+                                onBatchAddFavorites(selectedTracks)
+                                selectedHashes = emptySet()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
         // Floating Pill "Ke lagu aktif" saat user sedang scroll jauh di folder 100+ lagu
         AnimatedVisibility(
-            visible = showJumpToCurrent,
+            visible = showJumpToCurrent && !isSelectionMode,
             enter = fadeIn() + scaleIn(initialScale = 0.88f),
             exit = fadeOut() + scaleOut(targetScale = 0.88f),
             modifier = Modifier
@@ -341,11 +590,16 @@ fun SearchLibraryScreen(
         }
     }
 
-    val targetTrack = trackForPlaylistPicker
-    if (targetTrack != null) {
+    val targetTracks = tracksForPlaylistPicker
+    if (targetTracks != null) {
         AlertDialog(
-            onDismissRequest = { trackForPlaylistPicker = null },
-            title = { Text(strings.addToPlaylist) },
+            onDismissRequest = { tracksForPlaylistPicker = null },
+            title = {
+                Text(
+                    if (targetTracks.size > 1) "${strings.addToPlaylist} (${targetTracks.size})"
+                    else strings.addToPlaylist
+                )
+            },
             text = {
                 if (playlists.isEmpty()) Text(strings.noPlaylistYet)
                 else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -357,8 +611,9 @@ fun SearchLibraryScreen(
                                 .fillMaxWidth()
                                 .border(1.dp, ext.hairlineBorder, RoundedCornerShape(14.dp))
                                 .clickable {
-                                    onAddTrackToPlaylist(pl, targetTrack)
-                                    trackForPlaylistPicker = null
+                                    onAddTracksBatchToPlaylist(pl, targetTracks)
+                                    tracksForPlaylistPicker = null
+                                    selectedHashes = emptySet()
                                 }
                         ) {
                             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -370,7 +625,7 @@ fun SearchLibraryScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { trackForPlaylistPicker = null }) { Text(strings.closeBtn) } }
+            confirmButton = { TextButton(onClick = { tracksForPlaylistPicker = null }) { Text(strings.closeBtn) } }
         )
     }
 }
@@ -381,6 +636,10 @@ fun PlaylistsScreen(
     playlists: List<PlaylistEntity>,
     playlistTrackMap: Map<Long, List<String>>,
     openedPlaylistId: Long?,
+    smartPinnedTracks: List<LocalTrack> = emptyList(),
+    smartMostPlayedTracks: List<LocalTrack> = emptyList(),
+    smartRecentlyAddedTracks: List<LocalTrack> = emptyList(),
+    smartNeverPlayedTracks: List<LocalTrack> = emptyList(),
     customCovers: Map<String, String>,
     currentTrack: LocalTrack?,
     isPlaying: Boolean,
@@ -402,7 +661,12 @@ fun PlaylistsScreen(
     val scope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
     var renamingPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
-    var playlistSearch by remember(openedPlaylistId) { mutableStateOf("") }
+    var openedSmartType by remember { mutableStateOf<SmartPlaylistType?>(null) }
+    var playlistSearch by remember(openedPlaylistId, openedSmartType) { mutableStateOf("") }
+
+    BackHandler(enabled = openedSmartType != null) {
+        openedSmartType = null
+    }
 
     val openedPlaylist = playlists.firstOrNull { it.id == openedPlaylistId }
 
@@ -694,8 +958,138 @@ fun PlaylistsScreen(
                         )
                     }
                 }
+            } else if (openedSmartType != null) {
+                val activeSmart = openedSmartType!!
+                val smartTitle = when (activeSmart) {
+                    SmartPlaylistType.PINNED -> strings.smartPinnedTitle
+                    SmartPlaylistType.MOST_PLAYED -> strings.smartMostPlayedTitle
+                    SmartPlaylistType.RECENTLY_ADDED -> strings.smartRecentlyAddedTitle
+                    SmartPlaylistType.NEVER_PLAYED -> strings.smartNeverPlayedTitle
+                }
+                val smartIcon = when (activeSmart) {
+                    SmartPlaylistType.PINNED -> Icons.Rounded.PushPin
+                    SmartPlaylistType.MOST_PLAYED -> Icons.Rounded.Whatshot
+                    SmartPlaylistType.RECENTLY_ADDED -> Icons.Rounded.NewReleases
+                    SmartPlaylistType.NEVER_PLAYED -> Icons.Rounded.AutoAwesome
+                }
+                val smartTracks = when (activeSmart) {
+                    SmartPlaylistType.PINNED -> smartPinnedTracks
+                    SmartPlaylistType.MOST_PLAYED -> smartMostPlayedTracks
+                    SmartPlaylistType.RECENTLY_ADDED -> smartRecentlyAddedTracks
+                    SmartPlaylistType.NEVER_PLAYED -> smartNeverPlayedTracks
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { openedSmartType = null }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                    }
+                    Column {
+                        Text(strings.smartPlaylistsEyebrow, style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.primary)
+                        Text(smartTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 124.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(key = "smart_banner_${activeSmart.name}") {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = ext.glassSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, ext.accentBorder, RoundedCornerShape(24.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(smartIcon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Text(smartTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                                Text(strings.songsCount(smartTracks.size), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(14.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (smartTracks.isNotEmpty()) ext.primaryButtonBrush else Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.outline)))
+                                            .clickable(enabled = smartTracks.isNotEmpty()) {
+                                                smartTracks.firstOrNull()?.let { onTrackClick(it, smartTracks) }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(19.dp))
+                                            Text(strings.playBtn, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { if (smartTracks.isNotEmpty()) onShufflePlaylist(smartTracks) },
+                                        enabled = smartTracks.isNotEmpty(),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.weight(1f).height(42.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(strings.shuffle)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (smartTracks.isEmpty()) {
+                        item(key = "smart_empty") {
+                            Text(strings.noAudioFound, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                        }
+                    } else {
+                        itemsIndexed(smartTracks, key = { _, t -> "smart_${activeSmart.name}_${t.trackHash}" }) { idx, track ->
+                            val isCurrent = track.trackHash == currentTrack?.trackHash
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (isCurrent) ext.glassSurface else Color.Transparent)
+                                    .then(if (isCurrent) Modifier.border(1.dp, ext.accentBorder, RoundedCornerShape(16.dp)) else Modifier)
+                                    .clickable { onTrackClick(track, smartTracks) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("%02d".format(idx + 1), style = NotaraMono.labelSmall, color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f), modifier = Modifier.width(24.dp))
+                                CozyArtwork(customCoverPath = customCovers[track.trackHash], albumArtUri = track.albumArtUri, seedKey = track.trackHash, sizeDp = 44, cornerDp = 11)
+                                Spacer(Modifier.width(11.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(track.title, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold, color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(strings.displayArtist(track.artist), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        Text("· ${formatTimeMs(track.durationMs)}", style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
+                                    }
+                                }
+                                if (isCurrent) MiniEqualizerBars(isPlaying = isPlaying, modifier = Modifier.padding(horizontal = 6.dp))
+                            }
+                        }
+                    }
+                }
             } else {
-                // Grid 2 Kolom Visual Foto Playlist
+                // Smart Playlists + Grid 2 Kolom Visual Foto Playlist
                 Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -716,6 +1110,50 @@ fun PlaylistsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                                 Text(strings.createBtn, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
+                            }
+                        }
+                    }
+
+                    // Offline Smart Playlists Horizontal Carousel
+                    Text(
+                        text = strings.smartPlaylistsEyebrow,
+                        style = NotaraMono.eyebrow,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
+                    ) {
+                        val smartItems = listOf(
+                            Triple(SmartPlaylistType.PINNED, Icons.Rounded.PushPin, strings.smartPinnedTitle to smartPinnedTracks.size),
+                            Triple(SmartPlaylistType.MOST_PLAYED, Icons.Rounded.Whatshot, strings.smartMostPlayedTitle to smartMostPlayedTracks.size),
+                            Triple(SmartPlaylistType.RECENTLY_ADDED, Icons.Rounded.NewReleases, strings.smartRecentlyAddedTitle to smartRecentlyAddedTracks.size),
+                            Triple(SmartPlaylistType.NEVER_PLAYED, Icons.Rounded.AutoAwesome, strings.smartNeverPlayedTitle to smartNeverPlayedTracks.size)
+                        )
+                        items(smartItems, key = { it.first.name }) { (type, icon, info) ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = ext.glassSurface,
+                                modifier = Modifier
+                                    .width(134.dp)
+                                    .border(1.dp, ext.hairlineBorder, RoundedCornerShape(18.dp))
+                                    .clickable { openedSmartType = type }
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(info.first, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(strings.songsCount(info.second), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -851,6 +1289,39 @@ private fun JumpToCurrentTrackPill(
 }
 
 @Composable
+private fun BatchActionDockButton(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun TrackListRow(
     indexNumber: Int,
     track: LocalTrack,
@@ -858,8 +1329,12 @@ private fun TrackListRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     isFavorite: Boolean,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onToggleFavorite: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onSwipeToggleSelect: () -> Unit = {},
     onPlayNext: () -> Unit,
     onEditMetadata: () -> Unit,
     onAddToPlaylist: () -> Unit,
@@ -869,78 +1344,142 @@ private fun TrackListRow(
     val strings = LocalNotaraStrings.current
     val ext = LocalNotaraColors.current
     var menuExpanded by remember { mutableStateOf(false) }
+    var rawSwipePx by remember { mutableFloatStateOf(0f) }
+    val animatedSwipePx by animateFloatAsState(targetValue = rawSwipePx, label = "swipe_select_offset")
 
-    val rowModifier = if (isCurrent) {
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(ext.glassSurface)
-            .border(1.dp, ext.accentBorder, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+    val isHighlighted = isSelected || isCurrent
+    val rowBg = when {
+        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        isCurrent -> ext.glassSurface
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        isCurrent -> ext.accentBorder
+        else -> Color.Transparent
     }
 
-    Row(
-        modifier = rowModifier.padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "%02d".format(indexNumber),
-            style = NotaraMono.labelSmall,
-            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-            modifier = Modifier.width(26.dp)
-        )
-        CozyArtwork(customCoverPath = customCoverPath, albumArtUri = track.albumArtUri, seedKey = track.trackHash, sizeDp = 46, cornerDp = 12)
-        Spacer(Modifier.width(11.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    text = strings.displayArtist(track.artist),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // Indikator centang amber halus yang muncul di kiri saat user swipe kanan
+        if (animatedSwipePx > 4f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = (animatedSwipePx / 90f).coerceIn(0.2f, 1f))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(animatedSwipePx.roundToInt(), 0) }
+                .clip(RoundedCornerShape(16.dp))
+                .background(rowBg)
+                .then(if (isHighlighted) Modifier.border(1.dp, borderColor, RoundedCornerShape(16.dp)) else Modifier)
+                .pointerInput(track.trackHash, isSelectionMode) {
+                    var triggered = false
+                    detectHorizontalDragGestures(
+                        onDragStart = { triggered = false; rawSwipePx = 0f },
+                        onHorizontalDrag = { _, dragAmount ->
+                            val next = (rawSwipePx + dragAmount).coerceIn(0f, 110f)
+                            rawSwipePx = next
+                            if (!triggered && next >= 72f) {
+                                triggered = true
+                                onSwipeToggleSelect()
+                            }
+                        },
+                        onDragEnd = { rawSwipePx = 0f },
+                        onDragCancel = { rawSwipePx = 0f }
+                    )
+                }
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isSelectionMode) {
+                Box(
+                    modifier = Modifier.width(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            } else {
                 Text(
-                    text = "· ${formatTimeMs(track.durationMs)}",
+                    text = "%02d".format(indexNumber),
                     style = NotaraMono.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.width(26.dp)
                 )
             }
-        }
-        if (isCurrent) MiniEqualizerBars(isPlaying = isPlaying, modifier = Modifier.padding(horizontal = 4.dp))
-        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = null,
-                tint = if (isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Box {
-            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            CozyArtwork(customCoverPath = customCoverPath, albumArtUri = track.albumArtUri, seedKey = track.trackHash, sizeDp = 46, cornerDp = 12)
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (isCurrent || isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isCurrent || isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = strings.displayArtist(track.artist),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Text(
+                        text = "· ${formatTimeMs(track.durationMs)}",
+                        style = NotaraMono.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
+                }
             }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(text = { Text(strings.playNextMenu) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) }, onClick = { menuExpanded = false; onPlayNext() })
-                DropdownMenuItem(text = { Text(strings.editTagTitle) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onEditMetadata() })
-                DropdownMenuItem(text = { Text(strings.addToPlaylist) }, leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) }, onClick = { menuExpanded = false; onAddToPlaylist() })
-                DropdownMenuItem(text = { Text(strings.changeTrackPhoto) }, leadingIcon = { Icon(Icons.Rounded.Image, null) }, onClick = { menuExpanded = false; onPickCover() })
-                if (customCoverPath != null) {
-                    DropdownMenuItem(text = { Text(strings.resetTrackPhoto) }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }, onClick = { menuExpanded = false; onResetCover() })
+            if (isCurrent && !isSelectionMode) MiniEqualizerBars(isPlaying = isPlaying, modifier = Modifier.padding(horizontal = 4.dp))
+            if (!isSelectionMode) {
+                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (isFavorite) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(text = { Text(strings.playNextMenu) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) }, onClick = { menuExpanded = false; onPlayNext() })
+                        DropdownMenuItem(text = { Text(strings.editTagTitle) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menuExpanded = false; onEditMetadata() })
+                        DropdownMenuItem(text = { Text(strings.addToPlaylist) }, leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) }, onClick = { menuExpanded = false; onAddToPlaylist() })
+                        DropdownMenuItem(text = { Text(strings.changeTrackPhoto) }, leadingIcon = { Icon(Icons.Rounded.Image, null) }, onClick = { menuExpanded = false; onPickCover() })
+                        if (customCoverPath != null) {
+                            DropdownMenuItem(text = { Text(strings.resetTrackPhoto) }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }, onClick = { menuExpanded = false; onResetCover() })
+                        }
+                    }
                 }
             }
         }

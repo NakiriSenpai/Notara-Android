@@ -7,8 +7,10 @@ import com.notara.player.data.db.NotaraDao
 import com.notara.player.data.db.PlayHistoryEntity
 import com.notara.player.data.db.PlaylistEntity
 import com.notara.player.data.db.PlaylistTrackCrossRef
+import com.notara.player.data.db.TrackAudioProfileEntity
 import com.notara.player.data.db.TrackCustomCoverEntity
 import com.notara.player.data.db.TrackMarkerEntity
+import com.notara.player.data.db.TrackResumePositionEntity
 import com.notara.player.data.db.TrackTranscriptEntity
 import com.notara.player.data.db.TrackWaveformEntity
 import com.notara.player.data.model.LocalTrack
@@ -118,8 +120,13 @@ class NotaraRepository(
         dao.updateCachedTrackMetadata(mediaStoreId, title, artist)
     }
 
+    suspend fun updateTrackArtistAlbumInCache(mediaStoreId: Long, artist: String, album: String) {
+        dao.updateCachedTrackArtistAlbum(mediaStoreId, artist, album)
+    }
+
     // --- Markers ---
     fun observeMarkers(trackHash: String): Flow<List<TrackMarkerEntity>> = dao.observeMarkers(trackHash)
+    fun observePinnedTrackHashes(): Flow<List<String>> = dao.observePinnedTrackHashes()
     suspend fun getMarkersOnce(trackHash: String): List<TrackMarkerEntity> = dao.getMarkersOnce(trackHash)
 
     suspend fun addMarker(trackHash: String, timestampMs: Long, title: String, description: String, colorHex: String) {
@@ -199,6 +206,18 @@ class NotaraRepository(
         return true
     }
 
+    suspend fun getPlaylistTrackHashes(playlistId: Long): Set<String> {
+        return dao.getPlaylistTrackHashes(playlistId).toSet()
+    }
+
+    suspend fun addTracksBatchToPlaylist(
+        playlistId: Long,
+        newHashes: List<String>,
+        replaceHashes: List<String>
+    ) {
+        dao.addTracksBatchToPlaylist(playlistId, newHashes, replaceHashes)
+    }
+
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackHash: String) {
         dao.removeTrackFromPlaylist(playlistId, trackHash)
     }
@@ -216,8 +235,10 @@ class NotaraRepository(
         else dao.addFavorite(FavoriteTrackEntity(trackHash))
     }
 
-    // --- Play History ---
+    // --- Play History & Smart Playlists ---
     fun observeRecentlyPlayed(): Flow<List<PlayHistoryEntity>> = dao.observeRecentlyPlayed()
+    fun observeMostPlayed(): Flow<List<PlayHistoryEntity>> = dao.observeMostPlayed()
+    fun observeAllPlayedHashes(): Flow<List<String>> = dao.observeAllPlayedHashes()
 
     suspend fun recordPlay(trackHash: String) {
         val prev = dao.getHistoryForTrack(trackHash)
@@ -228,6 +249,37 @@ class NotaraRepository(
                 playCount = (prev?.playCount ?: 0) + 1
             )
         )
+    }
+
+    // --- Per-Track Audio Profiles ---
+    fun observeTrackAudioProfile(trackHash: String): Flow<TrackAudioProfileEntity?> =
+        dao.observeTrackAudioProfile(trackHash)
+
+    suspend fun getTrackAudioProfileOnce(trackHash: String): TrackAudioProfileEntity? =
+        dao.getTrackAudioProfileOnce(trackHash)
+
+    suspend fun saveTrackAudioProfile(profile: TrackAudioProfileEntity) =
+        dao.upsertTrackAudioProfile(profile)
+
+    suspend fun clearTrackAudioProfile(trackHash: String) =
+        dao.deleteTrackAudioProfile(trackHash)
+
+    // --- Auto-Resume Positions (Long Audio) ---
+    suspend fun getResumePositionMs(trackHash: String): Long? =
+        dao.getResumePosition(trackHash)?.positionMs
+
+    suspend fun saveResumePositionMs(trackHash: String, positionMs: Long) {
+        dao.upsertResumePosition(
+            TrackResumePositionEntity(
+                trackHash = trackHash,
+                positionMs = positionMs.coerceAtLeast(0L),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun clearResumePosition(trackHash: String) {
+        dao.deleteResumePosition(trackHash)
     }
 
     // --- Full 1-File Backup & Restore ---

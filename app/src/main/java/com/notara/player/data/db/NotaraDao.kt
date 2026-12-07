@@ -31,6 +31,9 @@ interface NotaraDao {
     @Query("UPDATE cached_tracks SET title = :title, artist = :artist WHERE mediaStoreId = :mediaStoreId")
     suspend fun updateCachedTrackMetadata(mediaStoreId: Long, title: String, artist: String)
 
+    @Query("UPDATE cached_tracks SET artist = :artist, album = :album WHERE mediaStoreId = :mediaStoreId")
+    suspend fun updateCachedTrackArtistAlbum(mediaStoreId: Long, artist: String, album: String)
+
     // --- Markers ---
     @Query("SELECT * FROM track_markers WHERE trackHash = :trackHash ORDER BY timestampMs ASC")
     fun observeMarkers(trackHash: String): Flow<List<TrackMarkerEntity>>
@@ -40,6 +43,9 @@ interface NotaraDao {
 
     @Query("SELECT * FROM track_markers")
     suspend fun getAllMarkersOnce(): List<TrackMarkerEntity>
+
+    @Query("SELECT DISTINCT trackHash FROM track_markers")
+    fun observePinnedTrackHashes(): Flow<List<String>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMarker(marker: TrackMarkerEntity): Long
@@ -107,11 +113,33 @@ interface NotaraDao {
     @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId AND trackHash = :trackHash")
     suspend fun countTrackInPlaylist(playlistId: Long, trackHash: String): Int
 
+    @Query("SELECT trackHash FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun getPlaylistTrackHashes(playlistId: Long): List<String>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addTrackToPlaylist(ref: PlaylistTrackCrossRef)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylistTrack(ref: PlaylistTrackCrossRef)
+
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackHash = :trackHash")
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackHash: String)
+
+    @Transaction
+    suspend fun addTracksBatchToPlaylist(
+        playlistId: Long,
+        newHashes: List<String>,
+        replaceHashes: List<String>
+    ) {
+        var tick = System.currentTimeMillis()
+        replaceHashes.distinct().forEach { hash ->
+            removeTrackFromPlaylist(playlistId, hash)
+        }
+        (newHashes + replaceHashes).distinct().forEach { hash ->
+            upsertPlaylistTrack(PlaylistTrackCrossRef(playlistId = playlistId, trackHash = hash, addedAt = tick))
+            tick += 1L
+        }
+    }
 
     @Query("SELECT * FROM playlist_tracks ORDER BY addedAt ASC")
     fun observeAllPlaylistRefs(): Flow<List<PlaylistTrackCrossRef>>
@@ -142,13 +170,42 @@ interface NotaraDao {
     @Query("DELETE FROM favorite_tracks WHERE trackHash = :trackHash")
     suspend fun removeFavorite(trackHash: String)
 
-    // --- Play History (Recently Played) ---
+    // --- Play History (Recently Played & Smart Playlists) ---
     @Query("SELECT * FROM play_history ORDER BY lastPlayedAt DESC LIMIT 30")
     fun observeRecentlyPlayed(): Flow<List<PlayHistoryEntity>>
+
+    @Query("SELECT * FROM play_history ORDER BY playCount DESC, lastPlayedAt DESC LIMIT 50")
+    fun observeMostPlayed(): Flow<List<PlayHistoryEntity>>
+
+    @Query("SELECT trackHash FROM play_history")
+    fun observeAllPlayedHashes(): Flow<List<String>>
 
     @Query("SELECT * FROM play_history WHERE trackHash = :trackHash LIMIT 1")
     suspend fun getHistoryForTrack(trackHash: String): PlayHistoryEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlayHistory(entity: PlayHistoryEntity)
+
+    // --- Per-Track Audio Profiles ---
+    @Query("SELECT * FROM track_audio_profiles WHERE trackHash = :trackHash LIMIT 1")
+    fun observeTrackAudioProfile(trackHash: String): Flow<TrackAudioProfileEntity?>
+
+    @Query("SELECT * FROM track_audio_profiles WHERE trackHash = :trackHash LIMIT 1")
+    suspend fun getTrackAudioProfileOnce(trackHash: String): TrackAudioProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrackAudioProfile(entity: TrackAudioProfileEntity)
+
+    @Query("DELETE FROM track_audio_profiles WHERE trackHash = :trackHash")
+    suspend fun deleteTrackAudioProfile(trackHash: String)
+
+    // --- Auto-Resume Positions (Long Audio) ---
+    @Query("SELECT * FROM track_resume_positions WHERE trackHash = :trackHash LIMIT 1")
+    suspend fun getResumePosition(trackHash: String): TrackResumePositionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertResumePosition(entity: TrackResumePositionEntity)
+
+    @Query("DELETE FROM track_resume_positions WHERE trackHash = :trackHash")
+    suspend fun deleteResumePosition(trackHash: String)
 }

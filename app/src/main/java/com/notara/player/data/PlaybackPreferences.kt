@@ -22,6 +22,9 @@ object PlaybackPreferences {
     private const val KEY_MEDIASTORE_VERSION = "mediastore_version"
     private const val KEY_AUTO_LYRICS = "auto_fetch_lyrics"
     private const val KEY_ROMANIZE_LYRICS = "romanize_lyrics"
+    private const val KEY_CROSSFADE_SEC = "crossfade_sec"
+    private const val KEY_AUTO_RESUME_LONG = "auto_resume_long_audio"
+    private const val KEY_PER_TRACK_DSP = "per_track_dsp_enabled"
 
     // Audio Effects keys
     private const val KEY_VOL = "fx_volume_percent"
@@ -112,6 +115,43 @@ object PlaybackPreferences {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ROMANIZE_LYRICS, enabled)
+            .apply()
+    }
+
+    fun loadCrossfadeSec(context: Context): Int {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(KEY_CROSSFADE_SEC, 0)
+            .coerceIn(0, 10)
+    }
+
+    fun saveCrossfadeSec(context: Context, seconds: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_CROSSFADE_SEC, seconds.coerceIn(0, 10))
+            .apply()
+    }
+
+    fun loadAutoResumeLongAudio(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_RESUME_LONG, true)
+    }
+
+    fun saveAutoResumeLongAudio(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_RESUME_LONG, enabled)
+            .apply()
+    }
+
+    fun loadPerTrackDspEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PER_TRACK_DSP, true)
+    }
+
+    fun savePerTrackDspEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PER_TRACK_DSP, enabled)
             .apply()
     }
 

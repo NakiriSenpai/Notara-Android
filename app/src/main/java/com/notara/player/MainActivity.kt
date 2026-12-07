@@ -2,6 +2,9 @@ package com.notara.player
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
 import android.content.pm.PackageManager
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
@@ -129,6 +133,7 @@ class MainActivity : ComponentActivity() {
 
 private sealed interface PhotoPickTarget {
     data class TrackCover(val trackHash: String) : PhotoPickTarget
+    data class BatchTrackCover(val trackHashes: List<String>) : PhotoPickTarget
     data class PlaylistCover(val playlist: PlaylistEntity) : PhotoPickTarget
     data class NewPlaylistWithCover(val name: String) : PhotoPickTarget
 }
@@ -198,6 +203,15 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val isBackgroundSyncing by viewModel.isBackgroundSyncing.collectAsStateWithLifecycle()
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
+    val sleepStopAfterCurrentTrack by viewModel.sleepStopAfterCurrentTrack.collectAsStateWithLifecycle()
+    val crossfadeSec by viewModel.crossfadeSec.collectAsStateWithLifecycle()
+    val autoResumeLongAudio by viewModel.autoResumeLongAudio.collectAsStateWithLifecycle()
+    val perTrackDspEnabled by viewModel.perTrackDspEnabled.collectAsStateWithLifecycle()
+    val currentTrackHasCustomProfile by viewModel.currentTrackHasCustomProfile.collectAsStateWithLifecycle()
+    val smartPinnedTracks by viewModel.smartPinnedTracks.collectAsStateWithLifecycle()
+    val smartMostPlayedTracks by viewModel.smartMostPlayedTracks.collectAsStateWithLifecycle()
+    val smartRecentlyAddedTracks by viewModel.smartRecentlyAddedTracks.collectAsStateWithLifecycle()
+    val smartNeverPlayedTracks by viewModel.smartNeverPlayedTracks.collectAsStateWithLifecycle()
     val autoFetchLyrics by viewModel.autoFetchLyrics.collectAsStateWithLifecycle()
     val romanizeLyrics by viewModel.romanizeLyrics.collectAsStateWithLifecycle()
     val romanizedLyricsMap by viewModel.romanizedLyricsMap.collectAsStateWithLifecycle()
@@ -221,7 +235,7 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     val transcriptLines by viewModel.transcriptLines.collectAsStateWithLifecycle()
     val effectsState by viewModel.effectsState.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
-    val duplicateAlert by viewModel.duplicatePlaylistAlert.collectAsStateWithLifecycle()
+    val duplicateConflict by viewModel.playlistDuplicateConflict.collectAsStateWithLifecycle()
 
     var bottomTab by remember { mutableIntStateOf(0) } // 0 = Home, 1 = Search, 2 = Playlists
     var openedPlaylistId by remember { mutableStateOf<Long?>(null) }
@@ -233,6 +247,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     var pendingPhotoTarget by remember { mutableStateOf<PhotoPickTarget?>(null) }
     var editingMetadataTrack by remember { mutableStateOf<LocalTrack?>(null) }
     var pendingMetaWrite by remember { mutableStateOf<Triple<LocalTrack, String, String>?>(null) }
+    var batchEditingTracks by remember { mutableStateOf<List<LocalTrack>?>(null) }
+    var pendingBatchMetaWrite by remember { mutableStateOf<Triple<List<LocalTrack>, String?, String?>?>(null) }
     var dynamicSeed by remember { mutableStateOf(Color(0xFFF5A64B)) }
 
     // Hoisted Scroll States agar posisi scroll Folder, Playlist, dan Home TIDAK PERNAH reset saat Back/pindah tab!
@@ -310,12 +326,36 @@ private fun NotaraRoot(viewModel: MainViewModel) {
         }
     }
 
+    val batchWriteRequestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingBatchMetaWrite
+        pendingBatchMetaWrite = null
+        if (result.resultCode == Activity.RESULT_OK && pending != null) {
+            viewModel.saveBatchTrackMetadata(pending.first, pending.second, pending.third)
+        } else if (pending != null) {
+            Toast.makeText(context, strings.writePermissionCancelled, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun requestBatchDirectFileTagEdit(tracks: List<LocalTrack>, newArtist: String?, newAlbum: String?) {
+        if (tracks.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            pendingBatchMetaWrite = Triple(tracks, newArtist, newAlbum)
+            val pi = MediaStore.createWriteRequest(context.contentResolver, tracks.map { it.contentUri })
+            batchWriteRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+        } else {
+            viewModel.saveBatchTrackMetadata(tracks, newArtist, newAlbum)
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val target = pendingPhotoTarget
         pendingPhotoTarget = null
         if (target == null) return@rememberLauncherForActivityResult
         when (target) {
             is PhotoPickTarget.TrackCover -> if (uri != null) viewModel.updateTrackCustomCover(target.trackHash, uri)
+            is PhotoPickTarget.BatchTrackCover -> if (uri != null) viewModel.updateBatchTrackCustomCover(target.trackHashes, uri)
             is PhotoPickTarget.PlaylistCover -> if (uri != null) viewModel.updatePlaylist(target.playlist, target.playlist.name, uri)
             is PhotoPickTarget.NewPlaylistWithCover -> viewModel.createPlaylist(target.name, uri)
         }
@@ -398,6 +438,7 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                 favoriteCount = favoriteHashes.size,
                                                 totalTrackCount = allVisibleTracks.size,
                                                 sleepTimerRemainingMs = sleepTimerRemainingMs,
+                                                sleepStopAfterCurrentTrack = sleepStopAfterCurrentTrack,
                                                 recentlyPlayed = recentlyPlayed,
                                                 fallbackTracks = allVisibleTracks,
                                                 playlists = playlists,
@@ -477,7 +518,11 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                     photoPickerLauncher.launch("image/*")
                                                 },
                                                 onResetTrackCover = { t -> viewModel.resetTrackCustomCover(t.trackHash) },
-                                                onAddTrackToPlaylist = { pl, t -> viewModel.addTrackToPlaylist(pl, t) }
+                                                onAddTrackToPlaylist = { pl, t -> viewModel.addTrackToPlaylist(pl, t) },
+                                                onAddTracksBatchToPlaylist = { pl, list -> viewModel.addTracksToPlaylist(pl, list) },
+                                                onPlayNextBatch = viewModel::playNextBatchInQueue,
+                                                onBatchEditTracks = { list -> batchEditingTracks = list },
+                                                onBatchAddFavorites = viewModel::addFavoritesBatch
                                             )
                                         }
                                         else -> {
@@ -489,6 +534,10 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                 playlists = playlists,
                                                 playlistTrackMap = playlistTrackMap,
                                                 openedPlaylistId = openedPlaylistId,
+                                                smartPinnedTracks = smartPinnedTracks,
+                                                smartMostPlayedTracks = smartMostPlayedTracks,
+                                                smartRecentlyAddedTracks = smartRecentlyAddedTracks,
+                                                smartNeverPlayedTracks = smartNeverPlayedTracks,
                                                 customCovers = customCovers,
                                                 currentTrack = currentTrack,
                                                 isPlaying = isPlaying,
@@ -662,7 +711,22 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                             val safe = activeTrack.title.replace(Regex("[^a-zA-Z0-9_-]"), "_")
                                             exportMarkersLauncher.launch("${safe}_markers.json")
                                         },
-                                        onImportMarkersJson = { importMarkersLauncher.launch(arrayOf("application/json", "text/*")) }
+                                        onImportMarkersJson = { importMarkersLauncher.launch(arrayOf("application/json", "text/*")) },
+                                        onCopyMarkersText = {
+                                            scope.launch {
+                                                val txt = viewModel.buildMarkersPlainText()
+                                                if (txt != null) {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    cm?.setPrimaryClip(ClipData.newPlainText("Notara Pins", txt))
+                                                    Toast.makeText(context, strings.pinsCopiedStatus, Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, strings.noPinsToCopyStatus, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        onMoveQueueItem = viewModel::moveQueueItem,
+                                        onRemoveQueueItem = viewModel::removeQueueItem,
+                                        onSaveQueueAsPlaylist = viewModel::saveCurrentQueueAsPlaylist
                                     )
                                 }
                             }
@@ -677,12 +741,20 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                         filterConfig = filterConfig,
                         allFolders = allAvailableFolders,
                         sleepTimerRemainingMs = sleepTimerRemainingMs,
+                        sleepStopAfterCurrentTrack = sleepStopAfterCurrentTrack,
+                        crossfadeSec = crossfadeSec,
+                        autoResumeLongAudio = autoResumeLongAudio,
+                        perTrackDspEnabled = perTrackDspEnabled,
                         isBackgroundSyncing = isBackgroundSyncing,
                         autoFetchLyrics = autoFetchLyrics,
                         romanizeLyrics = romanizeLyrics,
                         onToggleAutoFetchLyrics = viewModel::setAutoFetchLyrics,
                         onToggleRomanizeLyrics = viewModel::setRomanizeLyrics,
                         onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
+                        onSetSleepEndOfTrack = viewModel::setSleepEndOfTrack,
+                        onSetCrossfadeSec = viewModel::setCrossfadeSec,
+                        onToggleAutoResumeLongAudio = viewModel::setAutoResumeLongAudio,
+                        onTogglePerTrackDsp = viewModel::setPerTrackDspEnabled,
                         onOpenThemePicker = { showThemePicker = true },
                         onOpenLanguagePicker = { showLanguagePicker = true },
                         onMinDurationSelect = viewModel::setMinDurationSec,
@@ -700,6 +772,10 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                 if (showEffectsSheet) {
                     AudioEffectsSheet(
                         state = effectsState,
+                        hasActiveTrack = currentTrack != null,
+                        hasCustomTrackProfile = currentTrackHasCustomProfile,
+                        onSaveTrackProfile = viewModel::saveCurrentTrackAudioProfile,
+                        onClearTrackProfile = viewModel::clearCurrentTrackAudioProfile,
                         onDismiss = { showEffectsSheet = false },
                         onVolumeChange = viewModel::setVolumePercent,
                         onLimiterChange = viewModel::setLimiterEnabled,
@@ -774,13 +850,98 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                     )
                 }
 
-                val dup = duplicateAlert
-                if (dup != null) {
+                // Batch Tag & Cover Editor Dialog (Multi-Select)
+                val batchTargets = batchEditingTracks
+                if (batchTargets != null && batchTargets.isNotEmpty()) {
+                    var artistInput by remember(batchTargets) { mutableStateOf("") }
+                    var albumInput by remember(batchTargets) { mutableStateOf("") }
                     AlertDialog(
-                        onDismissRequest = viewModel::dismissDuplicateAlert,
-                        title = { Text(strings.duplicateTitle) },
-                        text = { Text(strings.duplicateBody(dup.trackTitle, dup.playlistName)) },
-                        confirmButton = { Button(onClick = viewModel::dismissDuplicateAlert) { Text(strings.okBtn) } }
+                        onDismissRequest = { batchEditingTracks = null },
+                        title = { Text(strings.batchEditTitle(batchTargets.size)) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = strings.batchEditHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = artistInput,
+                                    onValueChange = { artistInput = it },
+                                    label = { Text(strings.artistNameLabel) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = albumInput,
+                                    onValueChange = { albumInput = it },
+                                    label = { Text(strings.albumNameLabel) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val hashes = batchTargets.map { it.trackHash }
+                                        batchEditingTracks = null
+                                        pendingPhotoTarget = PhotoPickTarget.BatchTrackCover(hashes)
+                                        photoPickerLauncher.launch("image/*")
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(strings.applyCoverToSelectedBtn)
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                val targets = batchTargets
+                                batchEditingTracks = null
+                                requestBatchDirectFileTagEdit(
+                                    tracks = targets,
+                                    newArtist = artistInput.trim().takeIf { it.isNotEmpty() },
+                                    newAlbum = albumInput.trim().takeIf { it.isNotEmpty() }
+                                )
+                            }) { Text(strings.saveBtn) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { batchEditingTracks = null }) { Text(strings.cancelBtn) }
+                        }
+                    )
+                }
+
+                // Smart Duplicate Conflict Dialog: Skip (Recommended) vs Move to Bottom (Replace)
+                val conflict = duplicateConflict
+                if (conflict != null) {
+                    val total = conflict.newTracks.size + conflict.duplicateTracks.size
+                    val bodyText = if (total == 1) {
+                        strings.duplicateBody(conflict.duplicateTracks.first().title, conflict.playlist.name)
+                    } else {
+                        strings.duplicateBatchBody(conflict.duplicateTracks.size, total, conflict.playlist.name)
+                    }
+                    AlertDialog(
+                        onDismissRequest = viewModel::dismissDuplicateConflict,
+                        title = { Text(if (total == 1) strings.duplicateTitle else strings.duplicateBatchTitle) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(bodyText, style = MaterialTheme.typography.bodyMedium)
+                                Button(
+                                    onClick = viewModel::resolveDuplicateConflictSkip,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(strings.duplicateSkipBtn)
+                                }
+                                OutlinedButton(
+                                    onClick = viewModel::resolveDuplicateConflictReplace,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(strings.duplicateReplaceBtn)
+                                }
+                            }
+                        },
+                        confirmButton = {},
+                        dismissButton = {
+                            TextButton(onClick = viewModel::dismissDuplicateConflict) { Text(strings.cancelBtn) }
+                        }
                     )
                 }
             }

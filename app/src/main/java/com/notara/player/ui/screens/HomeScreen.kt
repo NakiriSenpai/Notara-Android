@@ -67,6 +67,7 @@ fun HomeScreen(
     favoriteCount: Int,
     totalTrackCount: Int,
     sleepTimerRemainingMs: Long?,
+    sleepStopAfterCurrentTrack: Boolean = false,
     recentlyPlayed: List<LocalTrack>,
     fallbackTracks: List<LocalTrack>,
     playlists: List<PlaylistEntity>,
@@ -145,7 +146,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (sleepTimerRemainingMs != null) {
+                    if (sleepTimerRemainingMs != null || sleepStopAfterCurrentTrack) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -159,7 +160,11 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Rounded.Bedtime, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                Text(formatTimeMs(sleepTimerRemainingMs), style = NotaraMono.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = if (sleepStopAfterCurrentTrack) strings.sleepEndOfTrackBadge else formatTimeMs(sleepTimerRemainingMs ?: 0L),
+                                    style = NotaraMono.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }

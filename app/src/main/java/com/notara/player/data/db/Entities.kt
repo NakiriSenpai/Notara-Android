@@ -88,3 +88,20 @@ data class PlayHistoryEntity(
     val lastPlayedAt: Long = System.currentTimeMillis(),
     val playCount: Int = 1
 )
+
+@Entity(tableName = "track_audio_profiles")
+data class TrackAudioProfileEntity(
+    @PrimaryKey val trackHash: String,
+    val volumePercent: Int = 100,
+    val speed: Float = 1.0f,
+    val pitch: Float = 1.0f,
+    val abStartMs: Long? = null,
+    val abEndMs: Long? = null
+)
+
+@Entity(tableName = "track_resume_positions")
+data class TrackResumePositionEntity(
+    @PrimaryKey val trackHash: String,
+    val positionMs: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+)

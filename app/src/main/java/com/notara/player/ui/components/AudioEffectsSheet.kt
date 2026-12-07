@@ -22,10 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -59,6 +61,10 @@ private val eqShortLabels = listOf("60Hz", "230", "910", "3.6k", "14k")
 @Composable
 fun AudioEffectsSheet(
     state: AudioEffectsState,
+    hasActiveTrack: Boolean = false,
+    hasCustomTrackProfile: Boolean = false,
+    onSaveTrackProfile: () -> Unit = {},
+    onClearTrackProfile: () -> Unit = {},
     onDismiss: () -> Unit,
     onVolumeChange: (Int) -> Unit,
     onLimiterChange: (Boolean) -> Unit,
@@ -108,6 +114,46 @@ fun AudioEffectsSheet(
                 }
                 TextButton(onClick = onResetAll) {
                     Text(strings.resetBtn, style = NotaraMono.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+
+            // Per-Track Audio Profile Quick Save / Clear
+            if (hasActiveTrack) {
+                StudioGlassCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (hasCustomTrackProfile) strings.trackProfileActiveBadge else strings.perTrackDspTitle,
+                            style = if (hasCustomTrackProfile) NotaraMono.eyebrow else MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (hasCustomTrackProfile) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onSaveTrackProfile,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(strings.saveTrackProfileBtn, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                        if (hasCustomTrackProfile) {
+                            OutlinedButton(
+                                onClick = onClearTrackProfile,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(strings.clearTrackProfileBtn, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
                 }
             }
 

@@ -65,12 +65,20 @@ fun SettingsSheet(
     filterConfig: LibraryFilterConfig,
     allFolders: List<String>,
     sleepTimerRemainingMs: Long?,
+    sleepStopAfterCurrentTrack: Boolean = false,
+    crossfadeSec: Int = 0,
+    autoResumeLongAudio: Boolean = true,
+    perTrackDspEnabled: Boolean = true,
     isBackgroundSyncing: Boolean,
     autoFetchLyrics: Boolean,
     romanizeLyrics: Boolean,
     onToggleAutoFetchLyrics: (Boolean) -> Unit,
     onToggleRomanizeLyrics: (Boolean) -> Unit,
     onSetSleepTimerMinutes: (Int) -> Unit,
+    onSetSleepEndOfTrack: () -> Unit = {},
+    onSetCrossfadeSec: (Int) -> Unit = {},
+    onToggleAutoResumeLongAudio: (Boolean) -> Unit = {},
+    onTogglePerTrackDsp: (Boolean) -> Unit = {},
     onOpenThemePicker: () -> Unit,
     onOpenLanguagePicker: () -> Unit,
     onMinDurationSelect: (Int) -> Unit,
@@ -104,7 +112,7 @@ fun SettingsSheet(
             ) {
                 Column {
                     Text(
-                        text = "NOTARA · v5.4.0",
+                        text = "NOTARA · v5.5.0",
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -242,7 +250,7 @@ fun SettingsSheet(
                 }
             }
 
-            // Sleep Timer Card (Fade-out halus 5 detik)
+            // Sleep Timer Card (Fade-out halus 10 detik + Akhir Lagu Ini)
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = ext.glassSurface,
@@ -250,7 +258,7 @@ fun SettingsSheet(
                     .fillMaxWidth()
                     .border(
                         1.dp,
-                        if (sleepTimerRemainingMs != null) ext.accentBorder else ext.hairlineBorder,
+                        if (sleepTimerRemainingMs != null || sleepStopAfterCurrentTrack) ext.accentBorder else ext.hairlineBorder,
                         RoundedCornerShape(20.dp)
                     )
             ) {
@@ -264,14 +272,18 @@ fun SettingsSheet(
                             Icon(Icons.Rounded.Bedtime, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
                             Text(strings.sleepTimerTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
-                        if (sleepTimerRemainingMs != null) {
-                            Text(
+                        when {
+                            sleepStopAfterCurrentTrack -> Text(
+                                text = strings.sleepEndOfTrackBadge,
+                                style = NotaraMono.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            sleepTimerRemainingMs != null -> Text(
                                 text = formatTimeMs(sleepTimerRemainingMs),
                                 style = NotaraMono.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                        } else {
-                            Text(strings.sleepTimerOff.uppercase(), style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else -> Text(strings.sleepTimerOff.uppercase(), style = NotaraMono.eyebrow, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Text(
@@ -283,10 +295,29 @@ fun SettingsSheet(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(0 to strings.sleepTimerOff, 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, label) ->
-                            val selected = if (mins == 0) sleepTimerRemainingMs == null else false
+                        FilterChip(
+                            selected = sleepTimerRemainingMs == null && !sleepStopAfterCurrentTrack,
+                            onClick = { onSetSleepTimerMinutes(0) },
+                            label = { Text(strings.sleepTimerOff, style = NotaraMono.labelMedium) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+                        FilterChip(
+                            selected = sleepStopAfterCurrentTrack,
+                            onClick = onSetSleepEndOfTrack,
+                            label = { Text(strings.sleepEndOfTrackChip, style = NotaraMono.labelMedium) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            )
+                        )
+                        listOf(15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m").forEach { (mins, label) ->
                             FilterChip(
-                                selected = selected,
+                                selected = false,
                                 onClick = { onSetSleepTimerMinutes(mins) },
                                 label = { Text(label, style = NotaraMono.labelMedium) },
                                 shape = RoundedCornerShape(999.dp),
@@ -296,6 +327,67 @@ fun SettingsSheet(
                                 )
                             )
                         }
+                    }
+                }
+            }
+
+            // Playback Intelligence: Crossfade/Gapless, Auto-Resume >15m, & Per-Track DSP Memory
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ext.glassSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, ext.hairlineBorder, RoundedCornerShape(20.dp))
+            ) {
+                Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(strings.crossfadeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(strings.crossfadeDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(0 to strings.crossfadeGapless, 2 to "2s", 4 to "4s", 6 to "6s", 8 to "8s").forEach { (sec, label) ->
+                                FilterChip(
+                                    selected = crossfadeSec == sec,
+                                    onClick = { onSetCrossfadeSec(sec) },
+                                    label = { Text(label, style = NotaraMono.labelMedium) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleAutoResumeLongAudio(!autoResumeLongAudio) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(strings.autoResumeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(strings.autoResumeDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = autoResumeLongAudio, onCheckedChange = onToggleAutoResumeLongAudio)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onTogglePerTrackDsp(!perTrackDspEnabled) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(strings.perTrackDspTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(strings.perTrackDspDesc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = perTrackDspEnabled, onCheckedChange = onTogglePerTrackDsp)
                     }
                 }
             }
