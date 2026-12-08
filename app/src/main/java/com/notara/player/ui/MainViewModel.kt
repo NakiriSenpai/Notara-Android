@@ -101,6 +101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val attemptedAutoLyricsHashes = mutableSetOf<String>()
     private var globalEffectsBaseline: AudioEffectsState = PlaybackPreferences.loadAudioEffects(application)
     private var isApplyingTrackProfile = false
+    private var justAutoTransitioned = false
     private val longAudioThresholdMs = 15L * 60L * 1000L
 
     private val savedPlayback = PlaybackPreferences.loadPlaybackState(application)
@@ -456,6 +457,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             mc.volume = 1f
                             _statusMessage.value = currentStrings.sleepTimerDoneStatus
                         }
+                        justAutoTransitioned = (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
                         val mediaId = mediaItem?.mediaId ?: return
                         val matched = _rawTracks.value.firstOrNull { it.trackHash == mediaId }
                         if (matched != null && matched.trackHash != _currentTrack.value?.trackHash) {
@@ -493,7 +495,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _currentPositionMs.value = loop.startMs
                     }
 
-                    // Smooth Crossfade volume envelope (ketika Sleep Timer tidak sedang fade-out)
+                    // Smooth Crossfade volume envelope (HANYA saat transisi otomatis, TIDAK PERNAH potong suara saat pause/play atau lompat pin!)
                     val cfSec = _crossfadeSec.value
                     val sleepRem = _sleepTimerRemainingMs.value
                     val isSleepFading = sleepRem != null && sleepRem in 1L..10_000L
@@ -501,9 +503,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val cfMs = cfSec * 1000L
                         val fadeInMs = (cfMs / 2L).coerceAtLeast(800L)
                         val remainingMs = (dur - pos).coerceAtLeast(0L)
+                        if (justAutoTransitioned && pos > fadeInMs) {
+                            justAutoTransitioned = false
+                        }
                         val targetVol = when {
                             remainingMs in 0L..cfMs -> (remainingMs.toFloat() / cfMs.toFloat()).coerceIn(0.08f, 1f)
-                            pos in 0L..fadeInMs -> (pos.toFloat() / fadeInMs.toFloat()).coerceIn(0.18f, 1f)
+                            justAutoTransitioned && pos in 0L..fadeInMs -> (pos.toFloat() / fadeInMs.toFloat()).coerceIn(0.18f, 1f)
                             else -> 1f
                         }
                         if (kotlin.math.abs(mc.volume - targetVol) > 0.02f) {
@@ -534,8 +539,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (cached.isNotEmpty()) {
                 _rawTracks.value = cached
                 restoreLastPlayedTrackIfIdle(cached)
-                // Jalankan pengecekan file baru/terhapus secara diam-diam di background tanpa spinner!
-                syncLibrarySilently(forceCheck = false)
+                // Selalu periksa file baru/terhapus secara diam-diam di background tanpa spinner!
+                syncLibrarySilently(forceCheck = true)
             } else {
                 _isScanning.value = true
                 val scanned = repository.scanAndCacheLocalTracks()
@@ -555,9 +560,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun checkLibraryOnForeground() {
         if (!hasInitializedLibrary) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastAutoSyncCheckMs < 4000L) return
+        if (now - lastAutoSyncCheckMs < 1200L) return
         viewModelScope.launch(Dispatchers.IO) {
-            syncLibrarySilently(forceCheck = false)
+            syncLibrarySilently(forceCheck = true)
         }
     }
 
@@ -642,6 +647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         pendingResumeTrackHash = null
         pendingResumePositionMs = 0L
+        justAutoTransitioned = false
 
         _currentQueue.value = activeQueue
         _currentTrack.value = track
@@ -1014,6 +1020,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePlayPause() {
+        justAutoTransitioned = false
         val mc = controller ?: return
         if (mc.mediaItemCount == 0) {
             val restored = _currentTrack.value
@@ -1022,14 +1029,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val targetVol = (_effectsState.value.volumePercent.coerceIn(0, 100) / 100f)
+        if (!mc.isPlaying && mc.volume < targetVol) {
+            mc.volume = targetVol
+        }
         if (mc.isPlaying) mc.pause() else mc.play()
     }
 
     fun seekTo(positionMs: Long) {
+        justAutoTransitioned = false
         val dur = _durationMs.value.coerceAtLeast(1L)
         val target = positionMs.coerceIn(0L, dur)
         controller?.seekTo(target)
         _currentPositionMs.value = target
+    }
+
+    /**
+     * Dipanggil setelah sistem Android menghapus file audio dari penyimpanan lokal.
+     * Langsung menyinkronkan antrean pemutar, daftar lagu, dan seluruh tabel Room terkait.
+     */
+    fun onTracksDeletedFromDevice(deletedTracks: List<LocalTrack>) {
+        if (deletedTracks.isEmpty()) return
+        val deletedIds = deletedTracks.mapTo(HashSet(deletedTracks.size)) { it.mediaStoreId }
+        val deletedHashes = deletedTracks.mapTo(HashSet(deletedTracks.size)) { it.trackHash }
+
+        // 1. Perbarui pemutar & antrean jika ada lagu terhapus di antrean / sedang diputar
+        val mc = controller
+        val oldQueue = _currentQueue.value
+        val newQueue = oldQueue.filterNot { it.mediaStoreId in deletedIds || it.trackHash in deletedHashes }
+        val currentWasDeleted = _currentTrack.value?.let { it.mediaStoreId in deletedIds || it.trackHash in deletedHashes } == true
+
+        if (mc != null && oldQueue.size != newQueue.size) {
+            for (i in oldQueue.lastIndex downTo 0) {
+                val item = oldQueue[i]
+                if ((item.mediaStoreId in deletedIds || item.trackHash in deletedHashes) && i < mc.mediaItemCount) {
+                    runCatching { mc.removeMediaItem(i) }
+                }
+            }
+        }
+        _currentQueue.value = newQueue
+
+        if (currentWasDeleted) {
+            val replacement = newQueue.firstOrNull()
+            if (replacement != null) {
+                _currentTrack.value = replacement
+                _durationMs.value = replacement.durationMs
+                _currentPositionMs.value = 0L
+                _selectedMarker.value = null
+                _abLoop.value = AbLoopState()
+                loadWaveformForTrack(replacement)
+            } else {
+                mc?.stop()
+                mc?.clearMediaItems()
+                _currentTrack.value = null
+                _isPlaying.value = false
+                _durationMs.value = 0L
+                _currentPositionMs.value = 0L
+                _waveformBars.value = emptyList()
+                _selectedMarker.value = null
+                _abLoop.value = AbLoopState()
+            }
+        }
+
+        // 2. Perbarui daftar lagu di memori seketika
+        _rawTracks.value = _rawTracks.value.filterNot { it.mediaStoreId in deletedIds }
+        _statusMessage.value = currentStrings.deleteSuccessStatus(deletedTracks.size)
+
+        // 3. Bersihkan cache Room & catat generasi MediaStore terbaru di background
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.purgeDeletedTracks(deletedTracks)
+            PlaybackPreferences.saveMediaStoreVersion(app, repository.currentMediaStoreVersion())
+        }
     }
 
     fun skipNext() {

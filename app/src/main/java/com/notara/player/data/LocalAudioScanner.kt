@@ -13,12 +13,13 @@ import java.security.MessageDigest
 class LocalAudioScanner(private val context: Context) {
 
     /**
-     * Versi MediaStore saat ini (API 29+ = binder call < 1ms).
-     * Dipakai untuk short-circuit auto-sync agar 0% beban saat tidak ada perubahan file.
+     * Generation MediaStore saat ini (API 30+: benar-benar naik saat file ditambah/diubah/dihapus).
      */
     fun getMediaStoreVersion(): String {
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL).toString()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL)
             } else {
                 "legacy"
@@ -28,7 +29,7 @@ class LocalAudioScanner(private val context: Context) {
 
     /**
      * Fingerprint sangat ringan: hanya membaca kolom _ID dan SIZE (tanpa parsing teks / SHA-256).
-     * Rata-rata < 10ms bahkan untuk 1.500+ file audio.
+     * Rata-rata < 10ms bahkan untuk 1.500+ file audio, sehingga aman dijalankan setiap buka aplikasi.
      */
     suspend fun readAudioIdSizeMap(): Map<Long, Long> = withContext(Dispatchers.IO) {
         val result = HashMap<Long, Long>(256)
@@ -39,7 +40,8 @@ class LocalAudioScanner(private val context: Context) {
         }
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.SIZE
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DURATION
         )
         val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
         val selectionArgs = arrayOf("3000")

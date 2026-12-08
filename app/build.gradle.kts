@@ -13,8 +13,8 @@ android {
         applicationId = "com.notara.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 10
-        versionName = "5.5.0"
+        versionCode = 11
+        versionName = "5.6.0"
 
         vectorDrawables {
             useSupportLibrary = true

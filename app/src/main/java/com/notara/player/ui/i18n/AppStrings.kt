@@ -273,7 +273,15 @@ data class NotaraStrings(
     val saveQueueAsPlaylistBtn: String,
     val saveQueueDialogTitle: String,
     val queueSavedAsPlaylistStatus: (String, Int) -> String,
-    val queueItemRemovedStatus: String
+    val queueItemRemovedStatus: String,
+    val deleteFromDeviceMenu: String,
+    val batchDeleteAction: String,
+    val deleteConfirmTitle: (Int) -> String,
+    val deleteConfirmBody: (Int) -> String,
+    val deleteConfirmSingleBody: (String) -> String,
+    val deletePermanentBtn: String,
+    val deleteSuccessStatus: (Int) -> String,
+    val deleteCancelledStatus: String
 ) {
     fun displayArtist(rawArtist: String): String {
         val norm = rawArtist.trim().lowercase()
@@ -544,7 +552,15 @@ fun stringsFor(lang: AppLanguage): NotaraStrings = when (lang) {
         saveQueueAsPlaylistBtn = "Simpan Playlist",
         saveQueueDialogTitle = "Simpan Antrean jadi Playlist",
         queueSavedAsPlaylistStatus = { pl, n -> "Antrean ($n lagu) disimpan ke '$pl'" },
-        queueItemRemovedStatus = "Lagu dihapus dari antrean"
+        queueItemRemovedStatus = "Lagu dihapus dari antrean",
+        deleteFromDeviceMenu = "Hapus dari Perangkat",
+        batchDeleteAction = "Hapus",
+        deleteConfirmTitle = { if (it == 1) "Hapus File Musik?" else "Hapus $it File Musik?" },
+        deleteConfirmBody = { "Hapus permanen $it file musik ini dari penyimpanan lokal HP? File tidak dapat dikembalikan." },
+        deleteConfirmSingleBody = { "Hapus permanen '$it' dari penyimpanan lokal HP? File tidak dapat dikembalikan." },
+        deletePermanentBtn = "Hapus Permanen",
+        deleteSuccessStatus = { "$it file musik dihapus dari perangkat" },
+        deleteCancelledStatus = "Penghapusan file dibatalkan"
     )
 
     AppLanguage.ENGLISH -> NotaraStrings(
@@ -803,7 +819,15 @@ fun stringsFor(lang: AppLanguage): NotaraStrings = when (lang) {
         saveQueueAsPlaylistBtn = "Save Playlist",
         saveQueueDialogTitle = "Save Queue as Playlist",
         queueSavedAsPlaylistStatus = { pl, n -> "Saved $n queue tracks to '$pl'" },
-        queueItemRemovedStatus = "Removed track from queue"
+        queueItemRemovedStatus = "Removed track from queue",
+        deleteFromDeviceMenu = "Delete from Device",
+        batchDeleteAction = "Delete",
+        deleteConfirmTitle = { if (it == 1) "Delete Audio File?" else "Delete $it Audio Files?" },
+        deleteConfirmBody = { "Permanently delete $it audio files from local device storage? This cannot be undone." },
+        deleteConfirmSingleBody = { "Permanently delete '$it' from local device storage? This cannot be undone." },
+        deletePermanentBtn = "Delete Permanently",
+        deleteSuccessStatus = { "Deleted $it audio file(s) from device" },
+        deleteCancelledStatus = "File deletion cancelled"
     )
 
     AppLanguage.KOREAN -> NotaraStrings(
@@ -1062,7 +1086,15 @@ fun stringsFor(lang: AppLanguage): NotaraStrings = when (lang) {
         saveQueueAsPlaylistBtn = "목록 저장",
         saveQueueDialogTitle = "대기열을 플레이리스트로 저장",
         queueSavedAsPlaylistStatus = { pl, n -> "대기열 ${n}곡을 '$pl'(으)로 저장했습니다" },
-        queueItemRemovedStatus = "대기열에서 제거됨"
+        queueItemRemovedStatus = "대기열에서 제거됨",
+        deleteFromDeviceMenu = "기기에서 영구 삭제",
+        batchDeleteAction = "삭제",
+        deleteConfirmTitle = { if (it == 1) "오디오 파일 삭제" else "오디오 파일 ${it}개 삭제" },
+        deleteConfirmBody = { "기기 로컬 저장소에서 오디오 파일 ${it}개를 영구 삭제할까요? 되돌릴 수 없습니다." },
+        deleteConfirmSingleBody = { "'$it' 파일을 기기 로컬 저장소에서 영구 삭제할까요? 되돌릴 수 없습니다." },
+        deletePermanentBtn = "영구 삭제",
+        deleteSuccessStatus = { "기기에서 ${it}개 파일 삭제됨" },
+        deleteCancelledStatus = "파일 삭제가 취소되었습니다"
     )
 
     AppLanguage.JAPANESE -> NotaraStrings(
@@ -1321,7 +1353,15 @@ fun stringsFor(lang: AppLanguage): NotaraStrings = when (lang) {
         saveQueueAsPlaylistBtn = "リスト保存",
         saveQueueDialogTitle = "キューをプレイリストとして保存",
         queueSavedAsPlaylistStatus = { pl, n -> "キューの${n}曲を「$pl」に保存しました" },
-        queueItemRemovedStatus = "キューから削除しました"
+        queueItemRemovedStatus = "キューから削除しました",
+        deleteFromDeviceMenu = "端末から完全削除",
+        batchDeleteAction = "削除",
+        deleteConfirmTitle = { if (it == 1) "音声ファイルを削除しますか？" else "音声ファイル${it}件を削除しますか？" },
+        deleteConfirmBody = { "端末のローカルストレージから${it}件の音声ファイルを完全に削除しますか？元に戻せません。" },
+        deleteConfirmSingleBody = { "「$it」を端末のローカルストレージから完全に削除しますか？元に戻せません。" },
+        deletePermanentBtn = "完全に削除",
+        deleteSuccessStatus = { "端末から${it}件のファイルを削除しました" },
+        deleteCancelledStatus = "ファイルの削除をキャンセルしました"
     )
 }
 

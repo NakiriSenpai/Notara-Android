@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -29,25 +30,39 @@ class NotaraPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                30_000, // minBufferMs: jaga buffer hangat untuk file audio durasi panjang
+                120_000, // maxBufferMs
+                500, // bufferForPlaybackMs: resume play hampir instan
+                1_000 // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+
         val player = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .build().apply {
                 repeatMode = Player.REPEAT_MODE_ALL
             }
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                dspController.apply(player, currentEffectsState)
+                dspController.apply(player, currentEffectsState, force = true)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) dspController.apply(player, currentEffectsState)
-                syncWidget(player)
+                // HANYA apply DSP jika sesi atau pengaturan benar-benar berubah (cegah suara kepotong saat Play/Pause!)
+                if (isPlaying && dspController.needsApply(player.audioSessionId, currentEffectsState)) {
+                    dspController.apply(player, currentEffectsState)
+                }
+                mainHandler.post { syncWidget(player) }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                syncWidget(player)
+                mainHandler.post { syncWidget(player) }
             }
         })
 

@@ -902,6 +902,23 @@ fun PlayerScreen(
     }
 }
 
+private fun findActiveMarkerAt(markers: List<TrackMarkerEntity>, positionMs: Long): TrackMarkerEntity? {
+    if (markers.isEmpty()) return null
+    var lo = 0
+    var hi = markers.lastIndex
+    var bestIdx = -1
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (markers[mid].timestampMs <= positionMs) {
+            bestIdx = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return if (bestIdx >= 0) markers[bestIdx] else null
+}
+
 @Composable
 private fun PlayerWaveformSection(
     amplitudes: List<Float>,
@@ -916,7 +933,7 @@ private fun PlayerWaveformSection(
 ) {
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val activePin = remember(selectedMarker, markers, positionMs) {
-        selectedMarker ?: markers.lastOrNull { it.timestampMs <= positionMs }
+        selectedMarker ?: findActiveMarkerAt(markers, positionMs)
     }
 
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -969,7 +986,7 @@ private fun PinDescriptionOrCoverStage(
     val strings = LocalNotaraStrings.current
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val resolvedPin = remember(selectedMarker, markers, positionMs) {
-        selectedMarker ?: markers.lastOrNull { it.timestampMs <= positionMs }
+        selectedMarker ?: findActiveMarkerAt(markers, positionMs)
     }
     val displayPin = if (forceShowCover) null else resolvedPin
 

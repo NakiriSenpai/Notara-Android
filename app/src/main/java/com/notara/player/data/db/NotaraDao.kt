@@ -34,6 +34,37 @@ interface NotaraDao {
     @Query("UPDATE cached_tracks SET artist = :artist, album = :album WHERE mediaStoreId = :mediaStoreId")
     suspend fun updateCachedTrackArtistAlbum(mediaStoreId: Long, artist: String, album: String)
 
+    @Query("DELETE FROM cached_tracks WHERE mediaStoreId = :mediaStoreId")
+    suspend fun deleteCachedTrackById(mediaStoreId: Long)
+
+    @Query("DELETE FROM track_markers WHERE trackHash = :trackHash")
+    suspend fun deleteMarkersForTrack(trackHash: String)
+
+    @Query("DELETE FROM track_waveforms WHERE trackHash = :trackHash")
+    suspend fun deleteWaveformForTrack(trackHash: String)
+
+    @Query("DELETE FROM playlist_tracks WHERE trackHash = :trackHash")
+    suspend fun deleteTrackFromAllPlaylists(trackHash: String)
+
+    @Query("DELETE FROM play_history WHERE trackHash = :trackHash")
+    suspend fun deletePlayHistoryForTrack(trackHash: String)
+
+    @Transaction
+    suspend fun purgeDeletedTracks(mediaStoreIds: List<Long>, trackHashes: List<String>) {
+        mediaStoreIds.distinct().forEach { deleteCachedTrackById(it) }
+        trackHashes.distinct().forEach { hash ->
+            deleteMarkersForTrack(hash)
+            clearTranscript(hash)
+            deleteWaveformForTrack(hash)
+            deleteTrackFromAllPlaylists(hash)
+            deleteTrackCustomCover(hash)
+            removeFavorite(hash)
+            deletePlayHistoryForTrack(hash)
+            deleteTrackAudioProfile(hash)
+            deleteResumePosition(hash)
+        }
+    }
+
     // --- Markers ---
     @Query("SELECT * FROM track_markers WHERE trackHash = :trackHash ORDER BY timestampMs ASC")
     fun observeMarkers(trackHash: String): Flow<List<TrackMarkerEntity>>

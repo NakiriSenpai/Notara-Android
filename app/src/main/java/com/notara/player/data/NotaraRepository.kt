@@ -33,11 +33,11 @@ class NotaraRepository(
     fun currentMediaStoreVersion(): String = scanner.getMediaStoreVersion()
 
     /**
-     * Auto-sync ultra ringan:
-     * 1. Cek versi MediaStore (<1ms pada Android 10+). Jika identik & cache terisi, langsung berhenti.
-     * 2. Jika versi berubah (mis. foto baru diambil), cek peta (ID -> Size) audio saja (~5-12ms).
-     *    Jika audio tidak berubah, 0 tulis DB dan 0 recompose UI!
-     * 3. Hanya scan penuh + perbarui cache jika benar-benar ada file audio baru/berubah/terhapus.
+     * Auto-sync ultra ringan & 100% akurat:
+     * 1. Selalu cek peta (_ID -> Size) audio langsung dari MediaStore (~5-10ms di Dispatchers.IO),
+     *    tanpa mengandalkan MediaStore.getVersion() yang tidak naik saat file baru ditambah di Android 10+!
+     * 2. Jika tidak ada perubahan file audio, 0 tulis DB dan 0 recompose UI.
+     * 3. Jika ada file baru / berubah / terhapus, langsung scan penuh & perbarui cache Room.
      */
     suspend fun syncLocalTracksIfChanged(
         cachedTracks: List<LocalTrack>,
@@ -45,16 +45,6 @@ class NotaraRepository(
         forceFingerprintCheck: Boolean = false
     ): LibrarySyncResult {
         val currentVersion = scanner.getMediaStoreVersion()
-
-        if (!forceFingerprintCheck &&
-            cachedTracks.isNotEmpty() &&
-            savedVersion != null &&
-            currentVersion != "legacy" &&
-            currentVersion != "unknown" &&
-            savedVersion == currentVersion
-        ) {
-            return LibrarySyncResult.Unchanged(currentVersion)
-        }
 
         if (cachedTracks.isNotEmpty()) {
             val currentMap = scanner.readAudioIdSizeMap()
@@ -122,6 +112,14 @@ class NotaraRepository(
 
     suspend fun updateTrackArtistAlbumInCache(mediaStoreId: Long, artist: String, album: String) {
         dao.updateCachedTrackArtistAlbum(mediaStoreId, artist, album)
+    }
+
+    suspend fun purgeDeletedTracks(tracks: List<LocalTrack>) {
+        if (tracks.isEmpty()) return
+        dao.purgeDeletedTracks(
+            mediaStoreIds = tracks.map { it.mediaStoreId },
+            trackHashes = tracks.map { it.trackHash }
+        )
     }
 
     // --- Markers ---

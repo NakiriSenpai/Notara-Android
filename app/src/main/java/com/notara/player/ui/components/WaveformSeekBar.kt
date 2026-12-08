@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -48,7 +49,11 @@ fun WaveformSeekBar(
     val playheadColor = if (ext.isDark) Color(0xFFFFF6E8) else MaterialTheme.colorScheme.onBackground
     val safeDuration = durationMs.coerceAtLeast(1L)
     val progress = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    val bars = if (amplitudes.isNotEmpty()) amplitudes else List(72) { 0.18f }
+    val bars = remember(amplitudes) { if (amplitudes.isNotEmpty()) amplitudes else List(72) { 0.18f } }
+    // Pre-parse warna seluruh pin SEKALI saat daftar pin berubah (0 alokasi Color.parseColor saat 60fps draw!)
+    val parsedMarkers = remember(markers) {
+        markers.map { it to parseHexColor(it.colorHex) }
+    }
 
     val activePulse = if (isPlaying) {
         val transition = rememberInfiniteTransition(label = "wf_head_pulse")
@@ -186,9 +191,8 @@ fun WaveformSeekBar(
             strokeWidth = 2.2f
         )
 
-        markers.forEach { marker ->
+        parsedMarkers.forEach { (marker, pinColor) ->
             val mx = ((marker.timestampMs.toFloat() / safeDuration).coerceIn(0f, 1f)) * w
-            val pinColor = parseHexColor(marker.colorHex)
             val isSelected = marker.id == selectedMarkerId
             val headRadius = if (isSelected) 9f else 6.5f
 

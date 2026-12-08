@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -153,7 +154,9 @@ fun SearchLibraryScreen(
     onAddTracksBatchToPlaylist: (PlaylistEntity, List<LocalTrack>) -> Unit = { pl, list -> list.forEach { onAddTrackToPlaylist(pl, it) } },
     onPlayNextBatch: (List<LocalTrack>) -> Unit = { list -> list.forEach(onPlayNext) },
     onBatchEditTracks: (List<LocalTrack>) -> Unit = {},
-    onBatchAddFavorites: (List<LocalTrack>) -> Unit = {}
+    onBatchAddFavorites: (List<LocalTrack>) -> Unit = {},
+    onDeleteTrack: (LocalTrack) -> Unit = {},
+    onBatchDeleteTracks: (List<LocalTrack>) -> Unit = {}
 ) {
     val strings = LocalNotaraStrings.current
     val ext = LocalNotaraColors.current
@@ -451,7 +454,8 @@ fun SearchLibraryScreen(
                                 onEditMetadata = { onEditTrackMetadata(track) },
                                 onAddToPlaylist = { tracksForPlaylistPicker = listOf(track) },
                                 onPickCover = { onPickTrackCover(track) },
-                                onResetCover = { onResetTrackCover(track) }
+                                onResetCover = { onResetTrackCover(track) },
+                                onDeleteTrack = { onDeleteTrack(track) }
                             )
                         }
                     }
@@ -560,6 +564,17 @@ fun SearchLibraryScreen(
                         onClick = {
                             if (selectedTracks.isNotEmpty()) {
                                 onBatchAddFavorites(selectedTracks)
+                                selectedHashes = emptySet()
+                            }
+                        }
+                    )
+                    BatchActionDockButton(
+                        icon = Icons.Rounded.DeleteForever,
+                        label = strings.batchDeleteAction,
+                        destructive = true,
+                        onClick = {
+                            if (selectedTracks.isNotEmpty()) {
+                                onBatchDeleteTracks(selectedTracks)
                                 selectedHashes = emptySet()
                             }
                         }
@@ -1293,28 +1308,44 @@ private fun BatchActionDockButton(
     icon: ImageVector,
     label: String,
     highlighted: Boolean = false,
+    destructive: Boolean = false,
     onClick: () -> Unit
 ) {
+    val iconTint = when {
+        destructive -> MaterialTheme.colorScheme.error
+        highlighted -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val textTint = when {
+        destructive -> MaterialTheme.colorScheme.error
+        highlighted -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val bgTint = when {
+        destructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+        highlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        else -> Color.Transparent
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+            .background(bgTint)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 9.dp, vertical = 6.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(21.dp)
+            tint = iconTint,
+            modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.height(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (highlighted || destructive) FontWeight.Bold else FontWeight.Medium,
+            color = textTint,
             maxLines = 1
         )
     }
@@ -1339,7 +1370,8 @@ private fun TrackListRow(
     onEditMetadata: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onPickCover: () -> Unit,
-    onResetCover: () -> Unit
+    onResetCover: () -> Unit,
+    onDeleteTrack: () -> Unit = {}
 ) {
     val strings = LocalNotaraStrings.current
     val ext = LocalNotaraColors.current
@@ -1479,6 +1511,11 @@ private fun TrackListRow(
                         if (customCoverPath != null) {
                             DropdownMenuItem(text = { Text(strings.resetTrackPhoto) }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }, onClick = { menuExpanded = false; onResetCover() })
                         }
+                        DropdownMenuItem(
+                            text = { Text(strings.deleteFromDeviceMenu, color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menuExpanded = false; onDeleteTrack() }
+                        )
                     }
                 }
             }

@@ -2,6 +2,7 @@ package com.notara.player
 
 import android.Manifest
 import android.app.Activity
+import android.app.RecoverableSecurityException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -174,11 +176,11 @@ private fun NotaraRoot(viewModel: MainViewModel) {
         }
     }
 
-    // Auto-sync ringan setiap kali user kembali membuka aplikasi (ON_START) tanpa bikin lag
+    // Auto-sync ringan setiap kali user membuka / kembali ke aplikasi (ON_RESUME)
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, hasAudioPermission) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START && hasAudioPermission) {
+            if (event == Lifecycle.Event.ON_RESUME && hasAudioPermission) {
                 viewModel.checkLibraryOnForeground()
             }
         }
@@ -249,6 +251,8 @@ private fun NotaraRoot(viewModel: MainViewModel) {
     var pendingMetaWrite by remember { mutableStateOf<Triple<LocalTrack, String, String>?>(null) }
     var batchEditingTracks by remember { mutableStateOf<List<LocalTrack>?>(null) }
     var pendingBatchMetaWrite by remember { mutableStateOf<Triple<List<LocalTrack>, String?, String?>?>(null) }
+    var deleteConfirmTracks by remember { mutableStateOf<List<LocalTrack>?>(null) }
+    var pendingDeviceDelete by remember { mutableStateOf<List<LocalTrack>?>(null) }
     var dynamicSeed by remember { mutableStateOf(Color(0xFFF5A64B)) }
 
     // Hoisted Scroll States agar posisi scroll Folder, Playlist, dan Home TIDAK PERNAH reset saat Back/pindah tab!
@@ -346,6 +350,64 @@ private fun NotaraRoot(viewModel: MainViewModel) {
             batchWriteRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
         } else {
             viewModel.saveBatchTrackMetadata(tracks, newArtist, newAlbum)
+        }
+    }
+
+    val deleteRequestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingDeviceDelete
+        pendingDeviceDelete = null
+        if (result.resultCode == Activity.RESULT_OK && !pending.isNullOrEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                viewModel.onTracksDeletedFromDevice(pending)
+            } else {
+                // Android 10 (API 29) RecoverableSecurityException retry setelah user izinkan
+                scope.launch(Dispatchers.IO) {
+                    val deleted = pending.filter { t ->
+                        runCatching { context.contentResolver.delete(t.contentUri, null, null) > 0 }.getOrDefault(false)
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (deleted.isNotEmpty()) viewModel.onTracksDeletedFromDevice(deleted)
+                    }
+                }
+            }
+        } else if (!pending.isNullOrEmpty()) {
+            Toast.makeText(context, strings.deleteCancelledStatus, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun requestDeviceDelete(tracks: List<LocalTrack>) {
+        if (tracks.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            pendingDeviceDelete = tracks
+            val pi = MediaStore.createDeleteRequest(context.contentResolver, tracks.map { it.contentUri })
+            deleteRequestLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+        } else {
+            scope.launch(Dispatchers.IO) {
+                val deleted = mutableListOf<LocalTrack>()
+                var recoverable: RecoverableSecurityException? = null
+                for (t in tracks) {
+                    try {
+                        val rows = context.contentResolver.delete(t.contentUri, null, null)
+                        if (rows > 0) deleted.add(t)
+                    } catch (sec: SecurityException) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                            recoverable = sec
+                            break
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    if (deleted.isNotEmpty()) viewModel.onTracksDeletedFromDevice(deleted)
+                    val rec = recoverable
+                    if (rec != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val remaining = tracks.filterNot { it in deleted }
+                        pendingDeviceDelete = remaining
+                        deleteRequestLauncher.launch(IntentSenderRequest.Builder(rec.userAction.actionIntent.intentSender).build())
+                    }
+                }
+            }
         }
     }
 
@@ -522,7 +584,9 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                                                 onAddTracksBatchToPlaylist = { pl, list -> viewModel.addTracksToPlaylist(pl, list) },
                                                 onPlayNextBatch = viewModel::playNextBatchInQueue,
                                                 onBatchEditTracks = { list -> batchEditingTracks = list },
-                                                onBatchAddFavorites = viewModel::addFavoritesBatch
+                                                onBatchAddFavorites = viewModel::addFavoritesBatch,
+                                                onDeleteTrack = { t -> deleteConfirmTracks = listOf(t) },
+                                                onBatchDeleteTracks = { list -> deleteConfirmTracks = list }
                                             )
                                         }
                                         else -> {
@@ -905,6 +969,40 @@ private fun NotaraRoot(viewModel: MainViewModel) {
                         },
                         dismissButton = {
                             TextButton(onClick = { batchEditingTracks = null }) { Text(strings.cancelBtn) }
+                        }
+                    )
+                }
+
+                // Dialog Konfirmasi Hapus Permanen File Lokal (Single, Multi-Select, atau Select All)
+                val toDelete = deleteConfirmTracks
+                if (toDelete != null && toDelete.isNotEmpty()) {
+                    AlertDialog(
+                        onDismissRequest = { deleteConfirmTracks = null },
+                        title = { Text(strings.deleteConfirmTitle(toDelete.size)) },
+                        text = {
+                            Text(
+                                text = if (toDelete.size == 1) strings.deleteConfirmSingleBody(toDelete.first().title)
+                                else strings.deleteConfirmBody(toDelete.size),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val targets = toDelete
+                                    deleteConfirmTracks = null
+                                    requestDeviceDelete(targets)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                )
+                            ) {
+                                Text(strings.deletePermanentBtn)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { deleteConfirmTracks = null }) { Text(strings.cancelBtn) }
                         }
                     )
                 }
