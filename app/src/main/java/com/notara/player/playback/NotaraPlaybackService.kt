@@ -1,9 +1,12 @@
 package com.notara.player.playback
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -39,14 +42,21 @@ class NotaraPlaybackService : MediaSessionService() {
             )
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        val hasWakeLockPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.WAKE_LOCK
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val playerBuilder = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build().apply {
-                repeatMode = Player.REPEAT_MODE_ALL
-            }
+        if (hasWakeLockPerm) {
+            playerBuilder.setWakeMode(C.WAKE_MODE_LOCAL)
+        }
+        val player = playerBuilder.build().apply {
+            repeatMode = Player.REPEAT_MODE_ALL
+        }
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {

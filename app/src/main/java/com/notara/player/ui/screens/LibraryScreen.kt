@@ -2,21 +2,18 @@ package com.notara.player.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +22,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -91,9 +86,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -106,10 +103,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.notara.player.data.TrackSortMode
 import com.notara.player.data.db.PlaylistEntity
@@ -121,8 +118,8 @@ import com.notara.player.ui.formatTimeMs
 import com.notara.player.ui.i18n.LocalNotaraStrings
 import com.notara.player.ui.theme.LocalNotaraColors
 import com.notara.player.ui.theme.NotaraMono
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 @Composable
 fun SearchLibraryScreen(
@@ -420,13 +417,122 @@ fun SearchLibraryScreen(
                     Text(strings.noAudioFound, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                // Box membungkus LazyColumn + left vertical drag-to-select rail (ala Google Photos!)
+                // True Google Photos Long-Press + Drag Range Multi-Select + Edge Auto-Scroll (60fps)
+                val density = LocalDensity.current
+                val topEdgeZonePx = with(density) { 88.dp.toPx() }
+                val bottomEdgeZonePx = with(density) { 120.dp.toPx() }
+                val maxAutoScrollStepPx = with(density) { 26.dp.toPx() }
+
+                var isDragSelecting by remember { mutableStateOf(false) }
+                var dragPointerY by remember { mutableFloatStateOf(0f) }
+                var dragAnchorIndex by remember { mutableIntStateOf(-1) }
+                var dragSelectAddMode by remember { mutableStateOf(true) }
+                var dragBaseSelection by remember { mutableStateOf<Set<String>>(emptySet()) }
+                var lastRangeEndIndex by remember { mutableIntStateOf(-1) }
+
+                fun resolveHitTrackIndex(pointerY: Float): Int {
+                    val info = listState.layoutInfo
+                    val visible = info.visibleItemsInfo
+                    if (visible.isEmpty()) return -1
+                    val contentY = (pointerY - info.beforeContentPadding).toInt()
+                    val exact = visible.firstOrNull { item ->
+                        contentY in item.offset..(item.offset + item.size)
+                    }
+                    return when {
+                        exact != null -> exact.index
+                        contentY < visible.first().offset -> visible.first().index
+                        else -> visible.last().index
+                    }.coerceIn(0, filteredTracks.lastIndex.coerceAtLeast(0))
+                }
+
+                fun applyDragSelectionRange(targetIndex: Int) {
+                    if (dragAnchorIndex !in filteredTracks.indices || targetIndex !in filteredTracks.indices) return
+                    val start = minOf(dragAnchorIndex, targetIndex)
+                    val end = maxOf(dragAnchorIndex, targetIndex)
+                    val rangeHashes = HashSet<String>(end - start + 1)
+                    for (i in start..end) {
+                        rangeHashes.add(filteredTracks[i].trackHash)
+                    }
+                    selectedHashes = if (dragSelectAddMode) {
+                        dragBaseSelection + rangeHashes
+                    } else {
+                        dragBaseSelection - rangeHashes
+                    }
+                }
+
+                // Auto-scroll halus 60fps saat jari mentok tepi atas / bawah layar sambil menahan drag!
+                LaunchedEffect(isDragSelecting, filteredTracks) {
+                    while (isDragSelecting) {
+                        val viewportH = listState.layoutInfo.viewportSize.height.toFloat()
+                        if (viewportH > 0f) {
+                            val scrollDelta = when {
+                                dragPointerY > viewportH - bottomEdgeZonePx -> {
+                                    val depth = ((dragPointerY - (viewportH - bottomEdgeZonePx)) / bottomEdgeZonePx).coerceIn(0f, 1f)
+                                    maxAutoScrollStepPx * (0.22f + 0.78f * depth)
+                                }
+                                dragPointerY < topEdgeZonePx -> {
+                                    val depth = ((topEdgeZonePx - dragPointerY) / topEdgeZonePx).coerceIn(0f, 1f)
+                                    -maxAutoScrollStepPx * (0.22f + 0.78f * depth)
+                                }
+                                else -> 0f
+                            }
+                            if (scrollDelta != 0f) {
+                                listState.scrollBy(scrollDelta)
+                                val hit = resolveHitTrackIndex(dragPointerY)
+                                if (hit >= 0 && hit != lastRangeEndIndex) {
+                                    lastRangeEndIndex = hit
+                                    applyDragSelectionRange(hit)
+                                }
+                            }
+                        }
+                        delay(16L)
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = if (isSelectionMode) 172.dp else 124.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(filteredTracks) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { startOffset ->
+                                        val hit = resolveHitTrackIndex(startOffset.y)
+                                        if (hit in filteredTracks.indices) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val hitHash = filteredTracks[hit].trackHash
+                                            dragBaseSelection = selectedHashes
+                                            dragAnchorIndex = hit
+                                            lastRangeEndIndex = hit
+                                            dragSelectAddMode = hitHash !in dragBaseSelection
+                                            dragPointerY = startOffset.y
+                                            isDragSelecting = true
+                                            applyDragSelectionRange(hit)
+                                        }
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        dragPointerY = change.position.y
+                                        val hit = resolveHitTrackIndex(dragPointerY)
+                                        if (hit >= 0 && hit != lastRangeEndIndex) {
+                                            lastRangeEndIndex = hit
+                                            applyDragSelectionRange(hit)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        isDragSelecting = false
+                                        dragAnchorIndex = -1
+                                        lastRangeEndIndex = -1
+                                    },
+                                    onDragCancel = {
+                                        isDragSelecting = false
+                                        dragAnchorIndex = -1
+                                        lastRangeEndIndex = -1
+                                    }
+                                )
+                            }
                     ) {
                         itemsIndexed(
                             items = filteredTracks,
@@ -448,8 +554,6 @@ fun SearchLibraryScreen(
                                     if (isSelectionMode) toggleTrackSelection(track.trackHash)
                                     else onTrackClick(track, filteredTracks)
                                 },
-                                onLongClick = { toggleTrackSelection(track.trackHash, withHaptic = true) },
-                                onSwipeToggleSelect = { toggleTrackSelection(track.trackHash, withHaptic = true) },
                                 onPlayNext = { onPlayNext(track) },
                                 onEditMetadata = { onEditTrackMetadata(track) },
                                 onAddToPlaylist = { tracksForPlaylistPicker = listOf(track) },
@@ -458,47 +562,6 @@ fun SearchLibraryScreen(
                                 onDeleteTrack = { onDeleteTrack(track) }
                             )
                         }
-                    }
-
-                    // Drag-to-Select vertical rail di sisi kiri saat mode multi-select aktif
-                    if (isSelectionMode) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .width(44.dp)
-                                .fillMaxHeight()
-                                .pointerInput(filteredTracks) {
-                                    var targetSelectState = true
-                                    var lastTouchedIndex = -1
-                                    detectVerticalDragGestures(
-                                        onDragStart = { startOffset ->
-                                            val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                                startOffset.y.toInt() in info.offset..(info.offset + info.size)
-                                            }
-                                            if (hit != null && hit.index in filteredTracks.indices) {
-                                                val h = filteredTracks[hit.index].trackHash
-                                                targetSelectState = h !in selectedHashes
-                                                lastTouchedIndex = hit.index
-                                                selectedHashes = if (targetSelectState) selectedHashes + h else selectedHashes - h
-                                            }
-                                        },
-                                        onVerticalDrag = { change, _ ->
-                                            change.consume()
-                                            val y = change.position.y.toInt()
-                                            val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                                y in info.offset..(info.offset + info.size)
-                                            }
-                                            if (hit != null && hit.index != lastTouchedIndex && hit.index in filteredTracks.indices) {
-                                                lastTouchedIndex = hit.index
-                                                val h = filteredTracks[hit.index].trackHash
-                                                selectedHashes = if (targetSelectState) selectedHashes + h else selectedHashes - h
-                                            }
-                                        },
-                                        onDragEnd = { lastTouchedIndex = -1 },
-                                        onDragCancel = { lastTouchedIndex = -1 }
-                                    )
-                                }
-                        )
                     }
                 }
             }
@@ -1351,7 +1414,6 @@ private fun BatchActionDockButton(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrackListRow(
     indexNumber: Int,
@@ -1364,8 +1426,6 @@ private fun TrackListRow(
     isSelected: Boolean = false,
     onToggleFavorite: () -> Unit,
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
-    onSwipeToggleSelect: () -> Unit = {},
     onPlayNext: () -> Unit,
     onEditMetadata: () -> Unit,
     onAddToPlaylist: () -> Unit,
@@ -1376,8 +1436,6 @@ private fun TrackListRow(
     val strings = LocalNotaraStrings.current
     val ext = LocalNotaraColors.current
     var menuExpanded by remember { mutableStateOf(false) }
-    var rawSwipePx by remember { mutableFloatStateOf(0f) }
-    val animatedSwipePx by animateFloatAsState(targetValue = rawSwipePx, label = "swipe_select_offset")
 
     val isHighlighted = isSelected || isCurrent
     val rowBg = when {
@@ -1391,57 +1449,16 @@ private fun TrackListRow(
         else -> Color.Transparent
     }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        // Indikator centang amber halus yang muncul di kiri saat user swipe kanan
-        if (animatedSwipePx > 4f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 12.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = (animatedSwipePx / 90f).coerceIn(0.2f, 1f))),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(animatedSwipePx.roundToInt(), 0) }
-                .clip(RoundedCornerShape(16.dp))
-                .background(rowBg)
-                .then(if (isHighlighted) Modifier.border(1.dp, borderColor, RoundedCornerShape(16.dp)) else Modifier)
-                .pointerInput(track.trackHash, isSelectionMode) {
-                    var triggered = false
-                    detectHorizontalDragGestures(
-                        onDragStart = { triggered = false; rawSwipePx = 0f },
-                        onHorizontalDrag = { _, dragAmount ->
-                            val next = (rawSwipePx + dragAmount).coerceIn(0f, 110f)
-                            rawSwipePx = next
-                            if (!triggered && next >= 72f) {
-                                triggered = true
-                                onSwipeToggleSelect()
-                            }
-                        },
-                        onDragEnd = { rawSwipePx = 0f },
-                        onDragCancel = { rawSwipePx = 0f }
-                    )
-                }
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick
-                )
-                .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(rowBg)
+            .then(if (isHighlighted) Modifier.border(1.dp, borderColor, RoundedCornerShape(16.dp)) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
             if (isSelectionMode) {
                 Box(
                     modifier = Modifier.width(28.dp),
@@ -1521,7 +1538,6 @@ private fun TrackListRow(
             }
         }
     }
-}
 
 @Composable
 fun CozySegmentPill(

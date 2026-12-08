@@ -112,7 +112,7 @@ fun SettingsSheet(
             ) {
                 Column {
                     Text(
-                        text = "NOTARA · v5.6.0",
+                        text = "NOTARA · v5.6.1",
                         style = NotaraMono.eyebrow,
                         color = MaterialTheme.colorScheme.primary
                     )
